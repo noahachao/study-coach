@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     questionNumbering: DEFAULT_QUESTION_NUMBERING,
     // 配图比对校正默认关闭，避免重绘后额外的带图片 AI 调用；管理员可在「设置 → 通用」开启
     figureReview: process.env.FIGURE_REVIEW === 'true',
+    markedQuestionOnly: false,
     openai: {
         instances: process.env.OPENAI_API_KEY ? [{
             id: 'env-default',

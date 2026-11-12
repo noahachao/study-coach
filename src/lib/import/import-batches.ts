@@ -31,6 +31,7 @@ import {
     bootId, confirmImportTask, isInterrupted, listImportTasks, markFailed, parseResult, quotaKindOf, reconcileInterrupted as reconcileInterruptedTasks, register, retryImportTask,
     scheduleImportTask, scheduleWork, startHeartbeat, summarySelect, toSummary,
 } from "@/lib/import/import-tasks";
+import { applyMarkedSplitSetting } from "@/lib/import/marked-split";
 import { createLogger } from "@/lib/logger";
 import { parsedQuestionToSavePayload } from "@/lib/question/parsed-question-payload";
 import { runSerializedTransaction, serializeWrite } from "@/lib/db-write-queue";
@@ -297,6 +298,7 @@ async function runSplit(id: string): Promise<void> {
             const { base64, mimeType } = parseImageDataUrl(batch.imageData);
             input = { kind: 'image', imageBase64: base64, mimeType: mimeType || 'image/jpeg', language };
         }
+        input = applyMarkedSplitSetting(input);
         let draft: BatchDraft;
         try {
             const result = await splitQuestionsForUser(batch.userId, input, `/import-batches/${id}`);

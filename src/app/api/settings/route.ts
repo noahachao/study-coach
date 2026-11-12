@@ -70,6 +70,9 @@ async function handlePost(req: Request) {
         if (body.figureReview !== undefined && typeof body.figureReview !== 'boolean') {
             return badRequest('INVALID_FIGURE_REVIEW');
         }
+        if (body.markedQuestionOnly !== undefined && typeof body.markedQuestionOnly !== 'boolean') {
+            return badRequest('INVALID_MARKED_QUESTION_ONLY');
+        }
         if (body.aiDailyLimit !== undefined && !(Number.isInteger(body.aiDailyLimit) && body.aiDailyLimit >= 0)) {
             return badRequest('INVALID_AI_DAILY_LIMIT');
         }

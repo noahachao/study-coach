@@ -10,6 +10,7 @@ import {
     SVG_ANIMATION_REQUEST, SVG_NARRATION_REQUEST,
 } from './prompts';
 import type { FigureCanvas, PromptOptions, PromptRequest, LatexFixField } from './prompts';
+import { generateMarkedQuestionSplitPrompt } from './prompts/marked-split';
 import type { AnswerGradingInput, GradeLevel, MasteryEvaluationInput, TagSuggestionInput } from './types';
 import type { LatexFixInput } from './latex-fix';
 import type { QuestionSplitInput } from './question-split';
@@ -178,9 +179,11 @@ export function generateQuestionSplitRequest(input: QuestionSplitInput): PromptR
         );
     }
     return createPromptRequest(
-        generateQuestionSplitPrompt('image'),
+        input.markedOnly ? generateMarkedQuestionSplitPrompt() : generateQuestionSplitPrompt('image'),
         {},
-        '请按系统规则找出图片中的每一道题及其位置，只输出 JSON。',
+        input.markedOnly
+            ? '请只输出图片中被家长标记的题及其位置，不要输出未标记的题，只输出 JSON。'
+            : '请按系统规则找出图片中的每一道题及其位置，只输出 JSON。',
     );
 }
 

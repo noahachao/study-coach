@@ -20,7 +20,7 @@ export const MAX_SPLIT_EXCERPT_LENGTH = 4000;
 
 export type QuestionSplitInput =
     | { kind: 'text'; lines: string[]; language: 'zh' | 'en' }
-    | { kind: 'image'; imageBase64: string; mimeType: string; language: 'zh' | 'en' };
+    | { kind: 'image'; imageBase64: string; mimeType: string; language: 'zh' | 'en'; markedOnly?: boolean };
 
 export interface SplitQuestion {
     label: string | null;
