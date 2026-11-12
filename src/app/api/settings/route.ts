@@ -49,7 +49,7 @@ export const GET = withUser(async (_req: Request, { session }: AuthenticatedCont
     // 协议与遥测设置由专用接口读写，不随通用设置返回，避免保存时用旧值覆盖
     const { eula, telemetry, ...config } = getAppConfig();
     if (session.user.role !== 'admin') {
-        return NextResponse.json({ aiProvider: config.aiProvider, timeouts: config.timeouts, timeZone: config.timeZone, questionNumbering: config.questionNumbering });
+        return NextResponse.json({ aiProvider: config.aiProvider, timeouts: config.timeouts, timeZone: config.timeZone, questionNumbering: config.questionNumbering, markedQuestionOnly: config.markedQuestionOnly === true });
     }
     return NextResponse.json(config);
 });

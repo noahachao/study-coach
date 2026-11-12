@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-    getAppConfig: vi.fn(() => ({
+    getAppConfig: vi.fn((): Record<string, unknown> => ({
         aiProvider: 'gemini',
         figureReview: false,
         markedQuestionOnly: false,
@@ -35,7 +35,7 @@ describe('/api/settings markedQuestionOnly', () => {
         vi.clearAllMocks();
         mocks.getServerSession.mockResolvedValue(adminSession);
         mocks.userFindUnique.mockResolvedValue(adminDbUser);
-        mocks.getAppConfig.mockReturnValue({ aiProvider: 'gemini', figureReview: false, markedQuestionOnly: false, timeZone: 'Asia/Shanghai' });
+        mocks.getAppConfig.mockReturnValue({ aiProvider: 'gemini', figureReview: false, markedQuestionOnly: false, timeZone: 'Asia/Shanghai' } as never);
         mocks.updateAppConfig.mockImplementation((config: Record<string, unknown>) => ({ aiProvider: 'gemini', ...config }));
     });
 
@@ -59,5 +59,18 @@ describe('/api/settings markedQuestionOnly', () => {
 
         expect(response.status).toBe(400);
         expect(mocks.updateAppConfig).not.toHaveBeenCalled();
+    });
+
+    it('普通用户 GET 能看到开关状态但不返回敏感配置', async () => {
+        mocks.getServerSession.mockResolvedValue({ user: { id: 'user-1', email: 'user@localhost', role: 'user' }, expires: '2099-01-01' });
+        mocks.userFindUnique.mockResolvedValue({ id: 'user-1', email: 'user@localhost', name: 'User', role: 'user' });
+        mocks.getAppConfig.mockReturnValue({ aiProvider: 'gemini', figureReview: false, markedQuestionOnly: true, timeZone: 'Asia/Shanghai', apiKeys: { openai: 'secret' } } as never);
+
+        const response = await GET();
+        const body = await response.json();
+
+        expect(response.status).toBe(200);
+        expect(body).toMatchObject({ markedQuestionOnly: true });
+        expect(body).not.toHaveProperty('apiKeys');
     });
 });

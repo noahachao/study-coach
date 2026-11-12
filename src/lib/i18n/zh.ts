@@ -1213,6 +1213,8 @@ export const zh = {
             AI_OUTPUT_TRUNCATED: "AI 思考过程过长，输出额度用尽仍未给出结果。请重试，或把图片裁剪到只包含一道题。",
             AI_IMAGE_NOT_SUPPORTED: "当前 AI 模型不支持图片输入。请换用支持图片的模型，或改用文字录入。",
             SPLIT_NO_QUESTIONS: "没有识别到题目。请检查照片或文字后重试，也可以改用手工框选。",
+            SPLIT_NO_MARKED_QUESTIONS: "照片里没有识别到圈出、打叉或划线标记的题目。请在要录入的题上做个记号再拍，或在设置里关闭「自动分题只识别圈出的题」。",
+            MARKED_SPLIT_CONTRACT_MISSING: "圈题识别模板不可用，请更新版本后再试。",
             IMPORT_BATCH_INVALID_INPUT: "提交内容无效，请重试。",
             IMPORT_BATCH_INVALID_DRAFT: "题目列表保存失败，请刷新页面后重试。",
             IMPORT_BATCH_NOT_FOUND: "这批题目不存在或已被放弃。",

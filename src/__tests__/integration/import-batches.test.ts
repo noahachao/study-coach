@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     fixQuestionText: vi.fn(),
     suggestKnowledgeTags: vi.fn(),
     dailyLimit: 0,
+    markedQuestionOnly: false,
     session: { user: { id: 'user-1', email: 'batch@example.com', role: 'user' }, expires: '2099-01-01' } as {
         user: { id: string; email: string; role: string };
         expires: string;
@@ -53,7 +54,7 @@ vi.mock('@/lib/ai/tag-service', () => ({
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock('@/lib/config', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/lib/config')>()),
-    getAppConfig: () => ({ aiProvider: 'openai', aiDailyLimit: mocks.dailyLimit }),
+    getAppConfig: () => ({ aiProvider: 'openai', aiDailyLimit: mocks.dailyLimit, markedQuestionOnly: mocks.markedQuestionOnly }),
     getAppTimeZone: () => 'Asia/Shanghai',
 }));
 vi.mock('@/lib/mastery', async (importOriginal) => ({
@@ -537,6 +538,22 @@ describe('照片自动分题批次', () => {
         const emptyPage = await create({ source: 'image', imageBase64: PAGE, imageInfo: { sourceType: 'pdf-page' } });
         await waitSplit(emptyPage.batch.id);
         expect(await database.importBatch.findUnique({ where: { id: emptyPage.batch.id } })).toBeNull();
+    });
+
+    it('圈题模式：扫描版 PDF 页没圈到题时保留失败批次，不静默删除', async () => {
+        mocks.markedQuestionOnly = true;
+        try {
+            mocks.splitQuestions.mockResolvedValueOnce({ questions: [], ignored: [], warnings: [] });
+            const { batch } = await create({ source: 'image', imageBase64: PAGE, imageInfo: { sourceType: 'pdf-page' } });
+            await waitSplit(batch.id);
+            const current = await database.importBatch.findUniqueOrThrow({ where: { id: batch.id } });
+            expect(current.status).toBe('failed');
+            expect(current.error).toBe('SPLIT_NO_MARKED_QUESTIONS');
+            const [input] = mocks.splitQuestions.mock.calls.at(-1) as [QuestionSplitInput];
+            expect(input).toMatchObject({ kind: 'image', markedOnly: true });
+        } finally {
+            mocks.markedQuestionOnly = false;
+        }
     });
 
     it('超出每日额度时分题失败、不调用模型', async () => {

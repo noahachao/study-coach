@@ -1214,6 +1214,8 @@ export const en = {
             AI_OUTPUT_TRUNCATED: "The AI spent its whole output budget thinking and returned no answer. Please try again, or crop the image to a single question.",
             AI_IMAGE_NOT_SUPPORTED: "The current AI model does not accept images. Switch to a model with image input, or enter the questions as text.",
             SPLIT_NO_QUESTIONS: "No questions were found. Check the photo or text, try again, or draw boxes manually.",
+            SPLIT_NO_MARKED_QUESTIONS: "No circled, crossed or underlined questions were found in the photo. Mark the questions to import and try again, or turn off \"Split only marked questions\" in settings.",
+            MARKED_SPLIT_CONTRACT_MISSING: "The marked-question template is unavailable. Update the app and try again.",
             IMPORT_BATCH_INVALID_INPUT: "The submission is invalid. Please try again.",
             IMPORT_BATCH_INVALID_DRAFT: "The question list could not be saved. Refresh the page and try again.",
             IMPORT_BATCH_NOT_FOUND: "This batch does not exist or was discarded.",

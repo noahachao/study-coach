@@ -88,7 +88,8 @@ describe('/api/settings', () => {
 
             expect(response.status).toBe(200);
             expect(data.aiProvider).toBe('gemini');
-            expect(Object.keys(data).filter((key) => !['aiProvider', 'timeouts', 'timeZone', 'questionNumbering'].includes(key))).toEqual([]);
+            expect(Object.keys(data).filter((key) => !['aiProvider', 'timeouts', 'timeZone', 'questionNumbering', 'markedQuestionOnly'].includes(key))).toEqual([]);
+            expect(data.markedQuestionOnly).toBe(false);
             expect(data.timeZone).toBe('Asia/Shanghai');
             expect(data.figureReview).toBeUndefined();
             expect(JSON.stringify(data)).not.toContain('sk-test-key');

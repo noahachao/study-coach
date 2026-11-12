@@ -291,6 +291,7 @@ async function runSplit(id: string): Promise<void> {
         const source = batch.source as ImportBatchSource;
         const language = batch.language === 'en' ? 'en' : 'zh';
         let input: QuestionSplitInput;
+        let markedOnly = false;
         if (source === 'text') {
             // 创建时已确认不超过行数上限
             input = { kind: 'text', lines: compactLines(batch.sourceText ?? ''), language };
@@ -299,22 +300,25 @@ async function runSplit(id: string): Promise<void> {
             input = { kind: 'image', imageBase64: base64, mimeType: mimeType || 'image/jpeg', language };
         }
         input = applyMarkedSplitSetting(input);
+        markedOnly = input.kind === 'image' && input.markedOnly === true;
         let draft: BatchDraft;
         try {
             const result = await splitQuestionsForUser(batch.userId, input, `/import-batches/${id}`);
             draft = draftFromSplit(result, source);
             // 扫描版答案页常被模型标成只有区域、没有文字和题号的“题”；没有可用题时直接删除批次
             const usable = draft.items.some((item) => item.text.trim().length > 0 || item.label);
-            if (source === 'image' && isScannedPdfPage(batch.imageInfo) && !usable) {
+            if (!markedOnly && source === 'image' && isScannedPdfPage(batch.imageInfo) && !usable) {
                 await serializeWrite(() => prisma.importBatch.deleteMany({ where: { id, status: 'splitting' } }));
                 logger.info({ batchId: id, splitMs: Date.now() - started }, 'Scanned PDF page without usable questions skipped');
                 return;
             }
-            if (result.questions.length === 0) throw new Error('SPLIT_NO_QUESTIONS');
+            if (result.questions.length === 0) throw new Error(markedOnly ? 'SPLIT_NO_MARKED_QUESTIONS' : 'SPLIT_NO_QUESTIONS');
         } catch (error) {
             const message = getErrorMessage(error);
-            const code = message === 'SPLIT_NO_QUESTIONS' ? message : mapAnalysisError(message);
-            logger.warn({ batchId: id, error: code, splitMs: Date.now() - started }, 'Import batch split failed');
+            const code = message === 'SPLIT_NO_QUESTIONS' || message === 'SPLIT_NO_MARKED_QUESTIONS' || message === 'MARKED_SPLIT_CONTRACT_MISSING'
+                ? message
+                : mapAnalysisError(message);
+            logger.warn({ batchId: id, error: code, markedOnly, splitMs: Date.now() - started }, 'Import batch split failed');
             await serializeWrite(() => prisma.importBatch.updateMany({
                 where: { id, status: 'splitting' },
                 data: { status: 'failed', error: code.slice(0, 200), finishedAt: new Date(), readAt: null },
@@ -325,7 +329,7 @@ async function runSplit(id: string): Promise<void> {
             where: { id, status: 'splitting' },
             data: { status: 'draft', draft: JSON.stringify(draft), version: { increment: 1 }, error: null, finishedAt: new Date(), readAt: null },
         }));
-        logger.info({ batchId: id, source, questions: draft.items.length, warnings: draft.warnings, splitMs: Date.now() - started }, 'Import batch split');
+        logger.info({ batchId: id, source, markedOnly, questions: draft.items.length, warnings: draft.warnings, splitMs: Date.now() - started }, 'Import batch split');
     } finally {
         stopHeartbeat();
     }

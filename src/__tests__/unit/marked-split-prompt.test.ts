@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateQuestionSplitRequest } from '@/lib/ai/prompt-requests';
-import { generateMarkedQuestionSplitPrompt } from '@/lib/ai/prompts/marked-split';
+import { generateMarkedQuestionSplitPrompt, buildMarkedSplitPrompt } from '@/lib/ai/prompts/marked-split';
 import { QUESTION_SPLIT_CONTRACT_TITLE } from '@/lib/ai/prompts/question-split';
 
 const imageInput = {
@@ -19,7 +19,23 @@ describe('generateMarkedQuestionSplitPrompt', () => {
         expect(prompt).toContain('"quality":"clear|blurry|partial"');
         expect(prompt).toContain('没有被标记的题一律不要输出');
         expect(prompt).toContain('"questions":[]');
-        expect(prompt).toContain('圈、叉、勾、划线是家长的筛选记号');
+        expect(prompt).toContain('圈、叉、勾、划线是家长或老师的筛选记号');
+        expect(prompt).toContain('【语文题干转写规则】');
+        expect(prompt).toContain('答案页、参考答案、得分栏');
+        expect(prompt).toContain('没有印刷题号、但被标记');
+        expect(prompt).not.toContain('找出图中的每一道题');
+    });
+});
+
+describe('buildMarkedSplitPrompt', () => {
+    it('契约标题缺失时显式报错，不退回整卷模板', () => {
+        expect(() => buildMarkedSplitPrompt('没有协议段的分题模板')).toThrow('MARKED_SPLIT_CONTRACT_MISSING');
+    });
+
+    it('只拼接契约之后的内容，不带上游的角色任务段', () => {
+        const prompt = buildMarkedSplitPrompt(`【角色与核心任务】\n找出图中的每一道题\n\n${QUESTION_SPLIT_CONTRACT_TITLE}\n{"questions":[]}`);
+
+        expect(prompt).toContain('"questions":[]');
         expect(prompt).not.toContain('找出图中的每一道题');
     });
 });
