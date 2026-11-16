@@ -1,28 +1,30 @@
 "use client";
 
 import type { DictationLang } from "@/lib/dictation/types";
+import { findVoice, getSynth, unlockSpeech } from "@/lib/svg-narration/browser-speech";
 
-/** 浏览器本地语音合成朗读：零成本、无网络依赖，后续可替换为云端 TTS */
-
-function speechVoice(lang: DictationLang): string {
-    return lang === "english" ? "en-US" : "zh-CN";
-}
+const SPEAK_DELAY_MS = 120;
 
 export function browserSpeak(text: string, lang: DictationLang): boolean {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
-    window.speechSynthesis.cancel();
+    const synth = getSynth();
+    if (!synth) return false;
+    synth.cancel();
+    unlockSpeech();
+    const language = lang === "english" ? "en" : "zh";
+    const voice = findVoice(synth.getVoices(), language);
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = speechVoice(lang);
+    utterance.lang = voice?.lang ?? (language === "en" ? "en-US" : "zh-CN");
+    if (voice) utterance.voice = voice;
     utterance.rate = 0.8;
-    window.speechSynthesis.speak(utterance);
+    utterance.volume = 1;
+    window.setTimeout(() => synth.speak(utterance), SPEAK_DELAY_MS);
     return true;
 }
 
 export function stopSpeaking(): void {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+    getSynth()?.cancel();
 }
 
 export function isBrowserSpeechAvailable(): boolean {
-    return typeof window !== "undefined" && "speechSynthesis" in window;
+    return getSynth() !== null;
 }
