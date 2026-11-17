@@ -19,7 +19,7 @@ function row(overrides: Record<string, unknown> = {}) {
         optionsJson: null,
         answer: "4",
         analysis: "按顺序数数",
-        knowledgePoints: "[]",
+        knowledgePoints: '["数数"]',
         difficultyStars: 3,
         questionType: "fill_blank",
         grade: 1,
@@ -35,7 +35,7 @@ function input(gradeSemester: string | null) {
     return {
         userId: "u1",
         errorItem: { id: "e1", questionText: "2 的后面一个数是几？", gradeSemester, subject: null },
-        tagNames: [] as string[],
+        tagNames: ["数数"],
         difficulty: "medium" as const,
         bankId: null,
     };
