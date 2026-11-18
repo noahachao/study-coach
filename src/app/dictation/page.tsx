@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, Check, CheckCircle2, GraduationCap, ListChecks, PenLine, Plus, Printer, RotateCw, Volume2 } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, GraduationCap, ListChecks, PenLine, Plus, Printer, RotateCw, Trash2, Volume2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,6 +66,17 @@ export default function DictationPage() {
         async (id: string) => {
             try {
                 await apiClient.post(`/api/dictation/items/${id}/record`, { result: "correct" });
+            } finally {
+                await fetchList();
+            }
+        },
+        [fetchList],
+    );
+
+    const markWrong = useCallback(
+        async (id: string) => {
+            try {
+                await apiClient.post(`/api/dictation/items/${id}/record`, { result: "wrong" });
             } finally {
                 await fetchList();
             }
@@ -166,7 +177,7 @@ export default function DictationPage() {
 
             <div className="space-y-2">
                 {items?.map((item) => (
-                    <DictationRow key={item.id} item={item} onRemove={removeItem} onMarkCorrect={markCorrect} />
+                    <DictationRow key={item.id} item={item} onRemove={removeItem} onMarkCorrect={markCorrect} onMarkWrong={markWrong} />
                 ))}
             </div>
 
@@ -181,7 +192,7 @@ export default function DictationPage() {
         </div>
     );
 
-    function DictationRow({ item, onRemove, onMarkCorrect }: { item: DictationItem; onRemove: (id: string) => Promise<void>; onMarkCorrect: (id: string) => Promise<void> }) {
+    function DictationRow({ item, onRemove, onMarkCorrect, onMarkWrong }: { item: DictationItem; onRemove: (id: string) => Promise<void>; onMarkCorrect: (id: string) => Promise<void>; onMarkWrong: (id: string) => Promise<void> }) {
         const [confirming, setConfirming] = useState(false);
         const itemTypeLabels = t.itemType;
         const sourceLabels = t.source;
@@ -253,11 +264,22 @@ export default function DictationPage() {
                                         title={t.actions.markCorrect}
                                     >
                                         <Check className="h-4 w-4" />
-                                        {t.actions.markCorrect}
+                                        <span className="hidden md:inline">{t.actions.markCorrect}</span>
                                     </Button>
                                 )}
-                                <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
-                                    {t.actions.delete}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-red-600"
+                                    onClick={() => void onMarkWrong(item.id)}
+                                    title={t.actions.markWrong}
+                                >
+                                    <X className="h-4 w-4" />
+                                    <span className="hidden md:inline">{t.actions.markWrong}</span>
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => setConfirming(true)} title={t.actions.delete}>
+                                    <Trash2 className="h-4 w-4" />
+                                    <span className="hidden md:inline">{t.actions.delete}</span>
                                 </Button>
                             </>
                         )}

@@ -65,9 +65,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                             : "text-muted-foreground hover:bg-muted hover:text-foreground"
                                     )}
                                     aria-current={active ? "page" : undefined}
+                                    title={t.nav[item.key]}
                                 >
                                     <Icon className="h-4 w-4" />
-                                    {t.nav[item.key]}
+                                    <span className="hidden lg:inline">{t.nav[item.key]}</span>
                                 </Link>
                             );
                         })}

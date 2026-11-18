@@ -51,6 +51,7 @@ export const dictationEn: DictationTranslations = {
         save: "Save",
         viewList: "View saved",
         markCorrect: "Mark correct",
+        markWrong: "Mark wrong",
         cancel: "Cancel",
         confirmDelete: "Delete this item?",
         retry: "Retry",
