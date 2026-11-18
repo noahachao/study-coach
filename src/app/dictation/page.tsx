@@ -199,7 +199,7 @@ export default function DictationPage() {
 
         return (
             <Card className="gap-2 py-4">
-                <CardContent className="flex items-start justify-between gap-3 px-4">
+                <CardContent className="flex items-center justify-between gap-2 px-4">
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                             <button
@@ -243,8 +243,8 @@ export default function DictationPage() {
                             {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt) })}</span>}
                         </div>
                     </div>
-                    <div className="flex shrink-0 items-start gap-2">
-                        <div className="flex flex-col items-stretch gap-1">
+                    <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex w-20 flex-col items-stretch gap-1 md:w-24">
                             {!item.graduated && (
                                 <Button
                                     variant="ghost"
@@ -269,7 +269,7 @@ export default function DictationPage() {
                             </Button>
                         </div>
                         {confirming ? (
-                            <div className="ml-6 flex flex-col items-stretch gap-1 md:ml-10">
+                            <div className="ml-8 flex flex-col items-stretch gap-1 md:ml-12">
                                 <Button variant="destructive" size="sm" onClick={() => void onRemove(item.id)}>
                                     {t.actions.confirmDelete}
                                 </Button>
@@ -281,7 +281,7 @@ export default function DictationPage() {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="ml-6 md:ml-10"
+                                className="ml-8 md:ml-12"
                                 onClick={() => setConfirming(true)}
                                 title={t.actions.delete}
                             >
