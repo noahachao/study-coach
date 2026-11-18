@@ -244,7 +244,7 @@ export default function DictationPage() {
                         </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                        <div className="flex w-20 flex-col items-stretch gap-1 md:w-24">
+                        <div className="flex w-20 flex-col items-stretch gap-4 md:w-24">
                             {!item.graduated && (
                                 <Button
                                     variant="ghost"
