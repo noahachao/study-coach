@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, CheckCircle2, GraduationCap, ListChecks, PenLine, Plus, Printer, RotateCw, Volume2 } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, GraduationCap, ListChecks, PenLine, Plus, Printer, RotateCw, Volume2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -61,6 +61,17 @@ export default function DictationPage() {
         await apiClient.delete(`/api/dictation/items/${id}`);
         setItems((prev) => prev?.filter((item) => item.id !== id) ?? null);
     }, []);
+
+    const markCorrect = useCallback(
+        async (id: string) => {
+            try {
+                await apiClient.post(`/api/dictation/items/${id}/record`, { result: "correct" });
+            } finally {
+                await fetchList();
+            }
+        },
+        [fetchList],
+    );
 
     return (
         <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6">
@@ -155,7 +166,7 @@ export default function DictationPage() {
 
             <div className="space-y-2">
                 {items?.map((item) => (
-                    <DictationRow key={item.id} item={item} onRemove={removeItem} />
+                    <DictationRow key={item.id} item={item} onRemove={removeItem} onMarkCorrect={markCorrect} />
                 ))}
             </div>
 
@@ -170,7 +181,7 @@ export default function DictationPage() {
         </div>
     );
 
-    function DictationRow({ item, onRemove }: { item: DictationItem; onRemove: (id: string) => Promise<void> }) {
+    function DictationRow({ item, onRemove, onMarkCorrect }: { item: DictationItem; onRemove: (id: string) => Promise<void>; onMarkCorrect: (id: string) => Promise<void> }) {
         const [confirming, setConfirming] = useState(false);
         const itemTypeLabels = t.itemType;
         const sourceLabels = t.source;
@@ -232,9 +243,23 @@ export default function DictationPage() {
                                 </Button>
                             </>
                         ) : (
-                            <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
-                                {t.actions.delete}
-                            </Button>
+                            <>
+                                {!item.graduated && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="text-emerald-600"
+                                        onClick={() => void onMarkCorrect(item.id)}
+                                        title={t.actions.markCorrect}
+                                    >
+                                        <Check className="h-4 w-4" />
+                                        {t.actions.markCorrect}
+                                    </Button>
+                                )}
+                                <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+                                    {t.actions.delete}
+                                </Button>
+                            </>
                         )}
                     </div>
                 </CardContent>

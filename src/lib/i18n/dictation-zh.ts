@@ -48,6 +48,7 @@ export const dictationZh = {
         delete: "删除",
         save: "保存",
         viewList: "查看词条",
+        markCorrect: "记一次对",
         cancel: "取消",
         confirmDelete: "确定删除这条吗？",
         retry: "重试",
