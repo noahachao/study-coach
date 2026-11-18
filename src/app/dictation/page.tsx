@@ -269,7 +269,7 @@ export default function DictationPage() {
                             </Button>
                         </div>
                         {confirming ? (
-                            <div className="flex flex-col items-stretch gap-1">
+                            <div className="ml-6 flex flex-col items-stretch gap-1 md:ml-10">
                                 <Button variant="destructive" size="sm" onClick={() => void onRemove(item.id)}>
                                     {t.actions.confirmDelete}
                                 </Button>
@@ -281,6 +281,7 @@ export default function DictationPage() {
                             <Button
                                 variant="ghost"
                                 size="sm"
+                                className="ml-6 md:ml-10"
                                 onClick={() => setConfirming(true)}
                                 title={t.actions.delete}
                             >
