@@ -24,13 +24,15 @@ export const DICTATION_GRADUATED_STREAK: number = REVIEW_INTERVALS.length;
 
 /**
  * FSRS 参数：关闭间隔抖动保持节奏可预期；提高目标记忆保持率以贴近小学字词
- * 的复习节奏；学习步长 1 天，即新词首次答对后次日复习。
+ * 的复习节奏；学习与重新学习步长均为 1 天，即新词首次答对后次日复习，
+ * 答错后也次日再来，不在当天反复出现。
  */
 const scheduler = fsrs(
     generatorParameters({
         enable_fuzz: false,
         request_retention: 0.95,
         learning_steps: ["1d"],
+        relearning_steps: ["1d"],
     }),
 );
 

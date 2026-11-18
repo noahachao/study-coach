@@ -46,6 +46,19 @@ describe("dictation-schedule FSRS", () => {
         expect(plan.dueToday).toBe(true);
     });
 
+    it("答错后次日才到期，不在当天反复出现", () => {
+        const records = [
+            { result: "correct", createdAt: at("2026-11-01", 11) },
+            { result: "correct", createdAt: at("2026-11-02", 11) },
+            { result: "wrong", createdAt: at("2026-11-05", 11) },
+            { result: "wrong", createdAt: at("2026-11-06", 11) },
+        ];
+        const plan = getDictationPlan({ createdAt: at("2026-11-01"), records }, TZ, at("2026-11-06", 12));
+        expect(plan.stage).toBe(0);
+        expect(plan.dueToday).toBe(false);
+        expect(plan.nextReviewAt!.getTime()).toBeGreaterThan(at("2026-11-06", 23).getTime());
+    });
+
     it(`连对 ${DICTATION_GRADUATED_STREAK} 次毕业，不再安排复习`, () => {
         const results = Array.from({ length: DICTATION_GRADUATED_STREAK }, () => "correct" as const);
         const plan = planFor("2026-11-01", results);
