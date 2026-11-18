@@ -243,51 +243,50 @@ export default function DictationPage() {
                             {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt) })}</span>}
                         </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-stretch gap-1">
+                    <div className="flex shrink-0 items-start gap-2">
+                        <div className="flex flex-col items-stretch gap-1">
+                            {!item.graduated && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start text-emerald-600"
+                                    onClick={() => void onMarkCorrect(item.id)}
+                                    title={t.actions.markCorrect}
+                                >
+                                    <Check className="h-4 w-4" />
+                                    <span className="hidden md:inline">{t.actions.markCorrect}</span>
+                                </Button>
+                            )}
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start text-red-600"
+                                onClick={() => void onMarkWrong(item.id)}
+                                title={t.actions.markWrong}
+                            >
+                                <X className="h-4 w-4" />
+                                <span className="hidden md:inline">{t.actions.markWrong}</span>
+                            </Button>
+                        </div>
                         {confirming ? (
-                            <>
+                            <div className="flex flex-col items-stretch gap-1">
                                 <Button variant="destructive" size="sm" onClick={() => void onRemove(item.id)}>
                                     {t.actions.confirmDelete}
                                 </Button>
                                 <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
                                     {t.actions.cancel}
                                 </Button>
-                            </>
+                            </div>
                         ) : (
-                            <>
-                                {!item.graduated && (
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="justify-start text-emerald-600"
-                                        onClick={() => void onMarkCorrect(item.id)}
-                                        title={t.actions.markCorrect}
-                                    >
-                                        <Check className="h-4 w-4" />
-                                        <span className="hidden md:inline">{t.actions.markCorrect}</span>
-                                    </Button>
-                                )}
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="justify-start text-red-600"
-                                    onClick={() => void onMarkWrong(item.id)}
-                                    title={t.actions.markWrong}
-                                >
-                                    <X className="h-4 w-4" />
-                                    <span className="hidden md:inline">{t.actions.markWrong}</span>
-                                </Button>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="justify-start"
-                                    onClick={() => setConfirming(true)}
-                                    title={t.actions.delete}
-                                >
-                                    <Trash2 className="h-4 w-4" />
-                                    <span className="hidden md:inline">{t.actions.delete}</span>
-                                </Button>
-                            </>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setConfirming(true)}
+                                title={t.actions.delete}
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                <span className="hidden md:inline">{t.actions.delete}</span>
+                            </Button>
                         )}
                     </div>
                 </CardContent>
