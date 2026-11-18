@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { apiClient } from "@/lib/api-client";
+import { confirmDialog } from "@/lib/feedback";
 import { browserSpeak } from "@/lib/dictation/browser-tts";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
@@ -193,7 +194,6 @@ export default function DictationPage() {
     );
 
     function DictationRow({ item, onRemove, onMarkCorrect, onMarkWrong }: { item: DictationItem; onRemove: (id: string) => Promise<void>; onMarkCorrect: (id: string) => Promise<void>; onMarkWrong: (id: string) => Promise<void> }) {
-        const [confirming, setConfirming] = useState(false);
         const itemTypeLabels = t.itemType;
         const sourceLabels = t.source;
 
@@ -268,27 +268,20 @@ export default function DictationPage() {
                                 <span className="hidden md:inline">{t.actions.markWrong}</span>
                             </Button>
                         </div>
-                        {confirming ? (
-                            <div className="ml-8 flex flex-col items-stretch gap-1 md:ml-12">
-                                <Button variant="destructive" size="sm" onClick={() => void onRemove(item.id)}>
-                                    {t.actions.confirmDelete}
-                                </Button>
-                                <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
-                                    {t.actions.cancel}
-                                </Button>
-                            </div>
-                        ) : (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="ml-8 md:ml-12"
-                                onClick={() => setConfirming(true)}
-                                title={t.actions.delete}
-                            >
-                                <Trash2 className="h-4 w-4" />
-                                <span className="hidden md:inline">{t.actions.delete}</span>
-                            </Button>
-                        )}
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-8 md:ml-12"
+                            onClick={async () => {
+                                if (await confirmDialog(t.list.deleteConfirm, { destructive: true })) {
+                                    await onRemove(item.id);
+                                }
+                            }}
+                            title={t.actions.delete}
+                        >
+                            <Trash2 className="h-4 w-4" />
+                            <span className="hidden md:inline">{t.actions.delete}</span>
+                        </Button>
                     </div>
                 </CardContent>
             </Card>

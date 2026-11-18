@@ -38,6 +38,7 @@ export const dictationEn: DictationTranslations = {
         stageProgress: "{stage}/{total}",
         nextReview: "Next: {date}",
         dueNow: "Due today",
+        deleteConfirm: "Delete this entry? Its review history will be removed too.",
         graduatedLabel: "Mastered",
         empty: "No dictation items yet. Tap Add to start.",
         emptyFiltered: "No items match the filter",

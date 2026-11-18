@@ -36,6 +36,7 @@ export const dictationZh = {
         stageProgress: "进度 {stage}/{total}",
         nextReview: "下次：{date}",
         dueNow: "今日待复习",
+        deleteConfirm: "删除这个词条？对应的复习记录会一并删除。",
         graduatedLabel: "已掌握",
         empty: "还没有默写条目，点击“添加”开始录入",
         emptyFiltered: "没有符合条件的条目",
