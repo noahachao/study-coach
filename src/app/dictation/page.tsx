@@ -199,31 +199,7 @@ export default function DictationPage() {
 
         return (
             <Card className="gap-2 py-4">
-                <CardContent className="flex items-center justify-between gap-3 px-4">
-                    <div className="flex shrink-0 flex-col gap-1">
-                        {!item.graduated && (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="justify-start text-emerald-600"
-                                onClick={() => void onMarkCorrect(item.id)}
-                                title={t.actions.markCorrect}
-                            >
-                                <Check className="h-4 w-4" />
-                                <span className="hidden md:inline">{t.actions.markCorrect}</span>
-                            </Button>
-                        )}
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="justify-start text-red-600"
-                            onClick={() => void onMarkWrong(item.id)}
-                            title={t.actions.markWrong}
-                        >
-                            <X className="h-4 w-4" />
-                            <span className="hidden md:inline">{t.actions.markWrong}</span>
-                        </Button>
-                    </div>
+                <CardContent className="flex items-start justify-between gap-3 px-4">
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                             <button
@@ -267,7 +243,7 @@ export default function DictationPage() {
                             {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt) })}</span>}
                         </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 flex-col items-stretch gap-1">
                         {confirming ? (
                             <>
                                 <Button variant="destructive" size="sm" onClick={() => void onRemove(item.id)}>
@@ -278,15 +254,40 @@ export default function DictationPage() {
                                 </Button>
                             </>
                         ) : (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setConfirming(true)}
-                                title={t.actions.delete}
-                            >
-                                <Trash2 className="h-4 w-4" />
-                                <span className="hidden md:inline">{t.actions.delete}</span>
-                            </Button>
+                            <>
+                                {!item.graduated && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="justify-start text-emerald-600"
+                                        onClick={() => void onMarkCorrect(item.id)}
+                                        title={t.actions.markCorrect}
+                                    >
+                                        <Check className="h-4 w-4" />
+                                        <span className="hidden md:inline">{t.actions.markCorrect}</span>
+                                    </Button>
+                                )}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start text-red-600"
+                                    onClick={() => void onMarkWrong(item.id)}
+                                    title={t.actions.markWrong}
+                                >
+                                    <X className="h-4 w-4" />
+                                    <span className="hidden md:inline">{t.actions.markWrong}</span>
+                                </Button>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start"
+                                    onClick={() => setConfirming(true)}
+                                    title={t.actions.delete}
+                                >
+                                    <Trash2 className="h-4 w-4" />
+                                    <span className="hidden md:inline">{t.actions.delete}</span>
+                                </Button>
+                            </>
                         )}
                     </div>
                 </CardContent>
