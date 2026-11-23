@@ -30,7 +30,7 @@ function normalizeItemType(value: string | null, text: string): DictationItemTyp
     return "sentence";
 }
 
-function extractItemBlock(block: string): DictationDraft | null {
+function extractItemBlock(block: string): { draft: DictationDraft; markType: string | null } | null {
     const pick = (tag: string): string | null => {
         const match = block.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i"));
         return match ? match[1].trim() : null;
@@ -55,17 +55,17 @@ function extractItemBlock(block: string): DictationDraft | null {
         errorNote: pick("error_note") || undefined,
         confidence,
     });
-    return draft.success ? draft.data : null;
+    return draft.success ? { draft: draft.data, markType: pick("mark_type")?.trim().toLowerCase() ?? null } : null;
 }
 
 /** 解析默写识别响应；无有效条目时返回空数组 */
 export function parseDictationResponse(text: string): DictationDraft[] {
     const matches = text.match(/<item>([\s\S]*?)<\/item>/gi) ?? [];
-    const drafts: DictationDraft[] = [];
-    for (const match of matches) {
-        const draft = extractItemBlock(match);
-        if (draft) drafts.push(draft);
-    }
+    const parsed = matches.map(extractItemBlock).filter((entry): entry is { draft: DictationDraft; markType: string | null } => entry !== null);
+    const hasMarkProtocol = parsed.some(({ markType }) => markType !== null);
+    const drafts = parsed
+        .filter(({ markType }) => !hasMarkProtocol || (markType !== null && markType !== "none" && markType !== ""))
+        .map(({ draft }) => draft);
 
     const seen = new Set<string>();
     return drafts.filter((draft) => {

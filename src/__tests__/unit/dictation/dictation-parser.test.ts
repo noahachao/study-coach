@@ -45,6 +45,18 @@ ${item({ text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "w
         expect(parseDictationResponse(text)[0].itemType).toBe("word");
     });
 
+    it("mark_type=none 的未标记条目被过滤，旧协议无 mark_type 时保持兼容", () => {
+        const marked = response(`
+<item>${item({ text: "美丽", item_type: "word", confidence: "0.9", mark_type: "circle" })}</item>
+<item>${item({ text: "全部", item_type: "word", confidence: "0.9", mark_type: "none" })}</item>
+<item>${item({ text: "漏标", item_type: "word", confidence: "0.9" })}</item>
+`);
+        expect(parseDictationResponse(marked).map((draft) => draft.text)).toEqual(["美丽"]);
+
+        const legacy = response(`<item>${item({ text: "美丽", item_type: "word", confidence: "0.9" })}</item>`);
+        expect(parseDictationResponse(legacy).map((draft) => draft.text)).toEqual(["美丽"]);
+    });
+
     it("缺少 text 的条目被丢弃，重复条目去重", () => {
         const text = response(`
 <item>${item({ pinyin: "mò xiě", item_type: "word", confidence: "0.9" })}</item>
