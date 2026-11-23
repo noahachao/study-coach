@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 /**
  * 所有响应都带的安全头。
@@ -26,6 +27,7 @@ export function aiAccountExtensionPath(value = process.env.AI_ACCOUNT_EXTENSION)
 const nextConfig: NextConfig = {
   output: 'standalone',
   turbopack: {
+    root: path.join(__dirname),
     resolveAlias: {
       '@wrong-notebook/ai-account': aiAccountExtensionPath(),
     },
