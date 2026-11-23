@@ -91,6 +91,7 @@ export const dictationZh = {
         taskConsentRequired: "请先在设置里同意 AI 数据使用",
         lowConfidence: "把握较低",
         draftHint: "点圆圈勾选要录入的词条，不勾的不录入；全部勾完点下方保存",
+        suspiciousDrafts: "这批识别结果没有任何错写痕迹，像是整页词表。如果照片上是有圈标记的，请核对标记是否被识别到，只勾选真正要录入的词条。",
         saveSelected: "保存勾选的 {count} 条",
         selectedCount: "已勾选 {count} 条",
     },

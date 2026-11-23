@@ -145,6 +145,7 @@ export default function DictationAddPage() {
     const reviewTasks = tasks.filter((task) => task.status === "review");
     const draftRows = reviewTasks.flatMap((task) => task.drafts.map((draft) => ({ taskId: task.id, draft })));
     const includedRows = draftRows.filter((row) => !excluded[`${row.taskId}:${row.draft.text}`]);
+    const suspiciousDrafts = draftRows.length >= 5 && draftRows.every((row) => !row.draft.wrongForm || row.draft.wrongForm === row.draft.text);
 
     const saveRecognized = async () => {
         if (includedRows.length === 0) return;
@@ -378,6 +379,11 @@ export default function DictationAddPage() {
 
                     {draftRows.length > 0 && (
                         <div className="space-y-3">
+                            {suspiciousDrafts && (
+                                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                                    {t.add.suspiciousDrafts}
+                                </div>
+                            )}
                             <p className="text-sm text-muted-foreground">{t.add.draftHint}</p>
                             <p className="text-sm font-medium">{fmt(t.add.selectedCount, { count: includedRows.length })}</p>
                             {draftRows.map((row, index) => {

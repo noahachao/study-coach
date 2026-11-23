@@ -93,6 +93,7 @@ export const dictationEn: DictationTranslations = {
         taskConsentRequired: "Please accept AI data consent in settings first.",
         lowConfidence: "Low confidence",
         draftHint: "Tap the circle to select items to save; unselected ones are kept for later",
+        suspiciousDrafts: "This batch has no wrong-form traces and looks like a plain word list. If the photo had marks, double-check they were detected, and only keep the entries you really want to save.",
         saveSelected: "Save {count} selected",
         selectedCount: "{count} selected",
     },
