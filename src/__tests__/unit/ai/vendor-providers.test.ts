@@ -1,5 +1,5 @@
 /**
- * 国产大模型官方渠道测试：默认地址与模型、提供商选择、模型列表和连接测试
+ * 兼容渠道预设与 Chat Completions 渠道测试
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -53,7 +53,10 @@ const EXPECTED: Record<VendorProviderId, { baseUrl: string; model: string }> = {
     'volcengine-agent': { baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3', model: 'doubao-seed-evolving' },
     'volcengine-coding': { baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3', model: 'doubao-seed-evolving' },
     'volcengine-free': { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-evolving' },
+    siliconflow: { baseUrl: 'https://api.siliconflow.cn/v1', model: 'THUDM/GLM-Z1-9B-0414' },
+    'siliconflow-global': { baseUrl: 'https://api.siliconflow.com/v1', model: 'Qwen/Qwen2.5-VL-7B-Instruct' },
     ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen3-vl:8b' },
+    'openai-responses': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.1-sol' },
 };
 
 const adminSession = { user: { id: 'admin-1', email: 'admin@localhost', role: 'admin' }, expires: '2099-01-01' };
@@ -62,7 +65,7 @@ function post(url: string, body: unknown): NextRequest {
     return new NextRequest(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 }
 
-describe('国产大模型渠道预设', () => {
+describe('兼容渠道预设', () => {
     it('预设与期望的渠道一致', () => {
         expect([...VENDOR_PROVIDER_IDS].sort()).toEqual(Object.keys(EXPECTED).sort());
     });
@@ -74,6 +77,8 @@ describe('国产大模型渠道预设', () => {
         }
         expect(getVendorName('volcengine-free', 'en')).toBe('Volcengine (free trial)');
         expect(getVendorName('glm', 'zh')).toBe('智谱 GLM');
+        expect(getVendorName('siliconflow', 'zh')).toBe('硅基流动 SiliconFlow');
+        expect(getVendorName('siliconflow-global', 'en')).toBe('SiliconFlow (international)');
     });
 
     it('只识别已知渠道', () => {
@@ -87,7 +92,7 @@ const customConfig = (id: VendorProviderId) => EXPECTED[id].baseUrl ? {} : { bas
 const effectiveBaseUrl = (id: VendorProviderId) => EXPECTED[id].baseUrl || 'http://127.0.0.1:3425/v1';
 const effectiveModel = (id: VendorProviderId) => EXPECTED[id].model || 'local-model';
 
-describe.each(VENDOR_PROVIDER_IDS)('%s 渠道', (id) => {
+describe.each(VENDOR_PROVIDER_IDS.filter((id) => id !== 'openai-responses'))('%s 渠道', (id) => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.openaiOptions.length = 0;
