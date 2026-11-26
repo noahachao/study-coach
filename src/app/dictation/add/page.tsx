@@ -380,7 +380,7 @@ export default function DictationAddPage() {
                     {draftRows.length > 0 && (
                         <div className="space-y-3">
                             {suspiciousDrafts && (
-                                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                                <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
                                     {t.add.suspiciousDrafts}
                                 </div>
                             )}

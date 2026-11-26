@@ -15,10 +15,10 @@ import { formatDateTime } from "@/lib/date-time";
 import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { browserSpeak } from "@/lib/dictation/browser-tts";
+import { DICTATION_GRADUATED_STREAK } from "@/lib/dictation/dictation-schedule";
 import type { DictationResult } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
-import { REVIEW_INTERVALS } from "@/lib/review-schedule";
 import type { DictationItem, DictationListResponse, DictationSummary } from "@/types/api";
 
 type StatusFilter = "all" | "due" | "active" | "graduated";
@@ -256,7 +256,7 @@ export default function DictationPage() {
                         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
                                 <CheckCircle2 className="h-3 w-3" />
-                                {fmt(t.list.stageProgress, { stage: item.stage, total: REVIEW_INTERVALS.length })}
+                                {fmt(t.list.stageProgress, { stage: item.stage, total: DICTATION_GRADUATED_STREAK })}
                             </span>
                             {item.errorCount > 0 && <span>{fmt(t.list.errorCount, { count: item.errorCount })}</span>}
                             {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt, timeZone) })}</span>}
