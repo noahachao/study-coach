@@ -87,12 +87,22 @@ describe('默写朗读 browserSpeak', () => {
         expect(spoken.voice).toBeUndefined();
     });
 
-    it('整个页面只解锁一次', () => {
+    it('连点两次只读最后一个词条，且只解锁一次', () => {
         browserSpeak('聚会', 'chinese');
         browserSpeak('毅力', 'chinese');
         vi.advanceTimersByTime(120);
 
-        expect(synth.speak).toHaveBeenCalledTimes(3);
+        expect(synth.speak).toHaveBeenCalledTimes(2);
+        const spoken = synth.speak.mock.calls.at(-1)?.[0] as FakeUtterance;
+        expect(spoken.text).toBe('毅力');
+    });
+
+    it('stopSpeaking 会取消还没开始的朗读', () => {
+        browserSpeak('垂头丧气', 'chinese');
+        stopSpeaking();
+        vi.advanceTimersByTime(120);
+
+        expect(synth.speak).toHaveBeenCalledTimes(1);
     });
 
     it('stopSpeaking 取消朗读', () => {
