@@ -42,6 +42,7 @@ export const dictationEn: DictationTranslations = {
         graduatedLabel: "Mastered",
         empty: "No dictation items yet. Tap Add to start.",
         emptyFiltered: "No items match the filter",
+        loadFailed: "Couldn't load entries. Refresh the page and try again.",
     },
     actions: {
         add: "Add",
@@ -53,8 +54,8 @@ export const dictationEn: DictationTranslations = {
         viewList: "View saved",
         markCorrect: "Mark correct",
         markWrong: "Mark wrong",
-        cancel: "Cancel",
-        confirmDelete: "Delete this item?",
+        recordFailed: "Couldn't record it. Please try again.",
+        deleteFailed: "Couldn't delete it. Please try again.",
         retry: "Retry",
     },
     add: {
@@ -113,6 +114,7 @@ export const dictationEn: DictationTranslations = {
         summaryWrong: "{count} wrong",
         backToList: "Back",
         emptyDue: "Nothing due today",
+        recordFailed: "The result wasn't saved. Tap Correct or Wrong again.",
     },
     print: {
         title: "Print",

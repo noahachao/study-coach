@@ -40,6 +40,7 @@ export const dictationZh = {
         graduatedLabel: "已掌握",
         empty: "还没有默写条目，点击“添加”开始录入",
         emptyFiltered: "没有符合条件的条目",
+        loadFailed: "加载失败，请刷新页面重试",
     },
     actions: {
         add: "添加",
@@ -51,8 +52,8 @@ export const dictationZh = {
         viewList: "查看词条",
         markCorrect: "记一次对",
         markWrong: "记一次错",
-        cancel: "取消",
-        confirmDelete: "确定删除这条吗？",
+        recordFailed: "记录失败，请重试",
+        deleteFailed: "删除失败，请重试",
         retry: "重试",
     },
     add: {
@@ -111,6 +112,7 @@ export const dictationZh = {
         summaryWrong: "写错 {count} 个",
         backToList: "返回列表",
         emptyDue: "今天没有到期的条目",
+        recordFailed: "结果没保存上，请再点一次“写对了”或“写错了”",
     },
     print: {
         title: "打印",

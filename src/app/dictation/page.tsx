@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, Check, CheckCircle2, GraduationCap, ListChecks, PenLine, Plus, Printer, RotateCw, Trash2, Volume2, X } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, GraduationCap, ListChecks, Loader2, PenLine, Plus, Printer, RotateCw, Trash2, Volume2, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,8 +12,10 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { apiClient } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/date-time";
-import { confirmDialog } from "@/lib/feedback";
+import { confirmDialog, toast } from "@/lib/feedback";
+import { frontendLogger } from "@/lib/frontend-logger";
 import { browserSpeak } from "@/lib/dictation/browser-tts";
+import type { DictationResult } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
 import { REVIEW_INTERVALS } from "@/lib/review-schedule";
@@ -37,18 +39,26 @@ export default function DictationPage() {
     const [lang, setLang] = useState<LangFilter>("all");
     const [loading, setLoading] = useState(true);
 
+    const requestSeq = useRef(0);
+
     const fetchList = useCallback(async () => {
+        const seq = ++requestSeq.current;
         setLoading(true);
         try {
             const params = new URLSearchParams({ status });
             if (lang !== "all") params.set("lang", lang);
             const data = await apiClient.get<DictationListResponse>(`/api/dictation/items?${params.toString()}`);
+            if (seq !== requestSeq.current) return;
             setItems(data.items);
             setSummary(data.summary);
+        } catch (error) {
+            if (seq !== requestSeq.current) return;
+            frontendLogger.error("[Dictation]", "Failed to fetch dictation items", { error });
+            toast.error(t.list.loadFailed);
         } finally {
-            setLoading(false);
+            if (seq === requestSeq.current) setLoading(false);
         }
-    }, [status, lang]);
+    }, [status, lang, t.list.loadFailed]);
 
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- 数据请求：筛选变化时重新拉取默写列表
@@ -60,31 +70,36 @@ export default function DictationPage() {
         [summary],
     );
 
-    const removeItem = useCallback(async (id: string) => {
-        await apiClient.delete(`/api/dictation/items/${id}`);
-        setItems((prev) => prev?.filter((item) => item.id !== id) ?? null);
-    }, []);
+    const [pendingKey, setPendingKey] = useState<string | null>(null);
 
-    const markCorrect = useCallback(
-        async (id: string) => {
+    const runAction = useCallback(
+        async (key: string, request: () => Promise<unknown>, failureMessage: string) => {
+            setPendingKey(key);
             try {
-                await apiClient.post(`/api/dictation/items/${id}/record`, { result: "correct" });
-            } finally {
+                await request();
                 await fetchList();
+            } catch (error) {
+                frontendLogger.error("[Dictation]", "Dictation list action failed", { error, key });
+                toast.error(failureMessage);
+            } finally {
+                setPendingKey(null);
             }
         },
         [fetchList],
     );
 
-    const markWrong = useCallback(
-        async (id: string) => {
-            try {
-                await apiClient.post(`/api/dictation/items/${id}/record`, { result: "wrong" });
-            } finally {
-                await fetchList();
-            }
+    const markResult = useCallback(
+        async (item: DictationItem, result: DictationResult) => {
+            await runAction(`${item.id}:${result}`, () => apiClient.post(`/api/dictation/items/${item.id}/record`, { result }), t.actions.recordFailed);
         },
-        [fetchList],
+        [runAction, t.actions.recordFailed],
+    );
+
+    const removeItem = useCallback(
+        async (item: DictationItem) => {
+            await runAction(`${item.id}:delete`, () => apiClient.delete(`/api/dictation/items/${item.id}`), t.actions.deleteFailed);
+        },
+        [runAction, t.actions.deleteFailed],
     );
 
     return (
@@ -180,7 +195,7 @@ export default function DictationPage() {
 
             <div className="space-y-2">
                 {items?.map((item) => (
-                    <DictationRow key={item.id} item={item} onRemove={removeItem} onMarkCorrect={markCorrect} onMarkWrong={markWrong} />
+                    <DictationRow key={item.id} item={item} busy={pendingKey !== null} pendingKey={pendingKey} onRemove={removeItem} onMarkResult={markResult} />
                 ))}
             </div>
 
@@ -195,9 +210,11 @@ export default function DictationPage() {
         </div>
     );
 
-    function DictationRow({ item, onRemove, onMarkCorrect, onMarkWrong }: { item: DictationItem; onRemove: (id: string) => Promise<void>; onMarkCorrect: (id: string) => Promise<void>; onMarkWrong: (id: string) => Promise<void> }) {
+    function DictationRow({ item, busy, pendingKey, onRemove, onMarkResult }: { item: DictationItem; busy: boolean; pendingKey: string | null; onRemove: (item: DictationItem) => Promise<void>; onMarkResult: (item: DictationItem, result: DictationResult) => Promise<void> }) {
         const itemTypeLabels = t.itemType;
         const sourceLabels = t.source;
+        const actionIcon = (action: string, Icon: LucideIcon) =>
+            pendingKey === `${item.id}:${action}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />;
 
         return (
             <Card className="gap-2 py-4">
@@ -252,10 +269,11 @@ export default function DictationPage() {
                                     variant="ghost"
                                     size="sm"
                                     className="justify-start text-emerald-600"
-                                    onClick={() => void onMarkCorrect(item.id)}
+                                    disabled={busy}
+                                    onClick={() => void onMarkResult(item, "correct")}
                                     title={t.actions.markCorrect}
                                 >
-                                    <Check className="h-4 w-4" />
+                                    {actionIcon("correct", Check)}
                                     <span className="hidden md:inline">{t.actions.markCorrect}</span>
                                 </Button>
                             )}
@@ -263,10 +281,11 @@ export default function DictationPage() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start text-red-600"
-                                onClick={() => void onMarkWrong(item.id)}
+                                disabled={busy}
+                                onClick={() => void onMarkResult(item, "wrong")}
                                 title={t.actions.markWrong}
                             >
-                                <X className="h-4 w-4" />
+                                {actionIcon("wrong", X)}
                                 <span className="hidden md:inline">{t.actions.markWrong}</span>
                             </Button>
                         </div>
@@ -274,14 +293,15 @@ export default function DictationPage() {
                             variant="ghost"
                             size="sm"
                             className="ml-8 md:ml-12"
+                            disabled={busy}
                             onClick={async () => {
                                 if (await confirmDialog(t.list.deleteConfirm, { destructive: true })) {
-                                    await onRemove(item.id);
+                                    await onRemove(item);
                                 }
                             }}
                             title={t.actions.delete}
                         >
-                            <Trash2 className="h-4 w-4" />
+                            {actionIcon("delete", Trash2)}
                             <span className="hidden md:inline">{t.actions.delete}</span>
                         </Button>
                     </div>

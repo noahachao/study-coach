@@ -9,6 +9,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
 import { apiClient } from "@/lib/api-client";
+import { frontendLogger } from "@/lib/frontend-logger";
+import { toast } from "@/lib/feedback";
 import { browserSpeak, stopSpeaking } from "@/lib/dictation/browser-tts";
 import type { DictationLang } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
@@ -33,16 +35,26 @@ export default function DictationPracticePage() {
     const [revealed, setRevealed] = useState(false);
     const [results, setResults] = useState<{ id: string; correct: boolean }[]>([]);
     const [submitting, setSubmitting] = useState(false);
+    const [loadFailed, setLoadFailed] = useState(false);
 
-    useEffect(() => {
-        void (async () => {
+    const load = useCallback(async () => {
+        try {
             const data = await apiClient.get<DictationListResponse>("/api/dictation/items?status=due");
             setEntries(
                 data.items.map((item) => ({ id: item.id, lang: item.lang, text: item.text, pinyin: item.pinyin, meaning: item.meaning })),
             );
-        })();
-        return () => stopSpeaking();
+            setLoadFailed(false);
+        } catch (error) {
+            frontendLogger.error("[DictationPractice]", "Failed to fetch due dictation items", { error });
+            setLoadFailed(true);
+        }
     }, []);
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- 数据请求：进入页面时拉取今日到期词条
+        void load();
+        return () => stopSpeaking();
+    }, [load]);
 
     const finished = started && entries !== null && index >= entries.length;
     const current = started && entries !== null ? entries[index] : null;
@@ -50,20 +62,41 @@ export default function DictationPracticePage() {
 
     const record = useCallback(
         async (entry: PracticeEntry, correct: boolean) => {
-            setResults((prev) => [...prev, { id: entry.id, correct }]);
             setSubmitting(true);
             try {
                 await apiClient.post(`/api/dictation/items/${entry.id}/record`, {
                     result: correct ? "correct" : "wrong",
                 });
-            } finally {
-                setSubmitting(false);
+                setResults((prev) => [...prev, { id: entry.id, correct }]);
                 setRevealed(false);
                 setIndex((prev) => prev + 1);
+            } catch (error) {
+                frontendLogger.error("[DictationPractice]", "Failed to record dictation result", { error });
+                toast.error(t.practice.recordFailed);
+            } finally {
+                setSubmitting(false);
             }
         },
-        [],
+        [t.practice.recordFailed],
     );
+
+    if (entries === null && loadFailed) {
+        return (
+            <div className="mx-auto w-full max-w-2xl space-y-6 p-4 sm:p-6">
+                <PageHeader title={t.practice.title} backHref="/dictation" />
+                <EmptyState
+                    icon={ListChecks}
+                    title={t.list.loadFailed}
+                    action={
+                        <Button variant="outline" onClick={() => void load()}>
+                            <RotateCcw className="h-4 w-4" />
+                            {t.actions.retry}
+                        </Button>
+                    }
+                />
+            </div>
+        );
+    }
 
     if (entries === null) {
         return (
