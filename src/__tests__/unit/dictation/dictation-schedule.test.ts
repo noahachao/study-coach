@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDateTime } from "@/lib/date-time";
 import { getDictationPlan, DICTATION_GRADUATED_STREAK } from "@/lib/dictation/dictation-schedule";
 
 const TZ = "Asia/Shanghai";
@@ -20,6 +21,18 @@ describe("dictation-schedule FSRS", () => {
         expect(plan.dueToday).toBe(false);
         expect(plan.nextReviewAt!.getTime()).toBeGreaterThan(at("2026-11-18", 20).getTime());
         expect(plan.nextReviewAt!.getTime()).toBeLessThanOrEqual(at("2026-11-19", 0).getTime());
+    });
+
+    it("下次复习日期是到期当天的日历日，不受作答钟点影响", () => {
+        const fresh = getDictationPlan({ createdAt: at("2026-11-18"), records: [] }, TZ, at("2026-11-18", 20));
+        expect(formatDateTime(fresh.nextReviewAt!, "yyyy-MM-dd", TZ)).toBe("2026-11-19");
+
+        const morning = at("2026-11-18", 7);
+        const records = [{ result: "correct", createdAt: morning }];
+        const reviewed = getDictationPlan({ createdAt: morning, records }, TZ, at("2026-11-18", 8));
+        expect(formatDateTime(reviewed.nextReviewAt!, "yyyy-MM-dd", TZ)).toBe("2026-11-19");
+        expect(reviewed.dueToday).toBe(false);
+        expect(getDictationPlan({ createdAt: morning, records }, TZ, at("2026-11-19", 7)).dueToday).toBe(true);
     });
 
     it("连续答对逐档前进，间隔自适应拉长", () => {

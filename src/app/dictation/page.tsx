@@ -9,7 +9,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { apiClient } from "@/lib/api-client";
+import { formatDateTime } from "@/lib/date-time";
 import { confirmDialog } from "@/lib/feedback";
 import { browserSpeak } from "@/lib/dictation/browser-tts";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
@@ -20,13 +22,13 @@ import type { DictationItem, DictationListResponse, DictationSummary } from "@/t
 type StatusFilter = "all" | "due" | "active" | "graduated";
 type LangFilter = "all" | "chinese" | "english";
 
-function formatDate(iso: string | null): string {
-    if (!iso) return "";
-    return iso.slice(0, 10);
+function formatDate(iso: string | null, timeZone: string): string {
+    return iso ? formatDateTime(iso, "yyyy-MM-dd", timeZone) : "";
 }
 
 export default function DictationPage() {
     const { t, fmt } = useDictationTranslations();
+    const { timeZone } = useTimeZone();
     usePageTitle(t.title);
 
     const [items, setItems] = useState<DictationItem[] | null>(null);
@@ -240,7 +242,7 @@ export default function DictationPage() {
                                 {fmt(t.list.stageProgress, { stage: item.stage, total: REVIEW_INTERVALS.length })}
                             </span>
                             {item.errorCount > 0 && <span>{fmt(t.list.errorCount, { count: item.errorCount })}</span>}
-                            {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt) })}</span>}
+                            {item.nextReviewAt && <span>{fmt(t.list.nextReview, { date: formatDate(item.nextReviewAt, timeZone) })}</span>}
                         </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

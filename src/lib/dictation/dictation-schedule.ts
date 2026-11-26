@@ -62,9 +62,7 @@ export function getDictationPlan(item: DictationScheduleInput, timeZone: string,
     if (streak >= DICTATION_GRADUATED_STREAK) {
         return { stage: DICTATION_GRADUATED_STREAK, nextReviewAt: null, dueToday: false, graduated: true };
     }
-    const nextReviewAt = item.records.length > 0
-        ? replayCard(item).due
-        : getDayRange(item.createdAt, timeZone).end;
+    const nextReviewAt = item.records.length > 0 ? replayCard(item).due : getDayRange(item.createdAt, timeZone, 1).start;
     const reviewPlan: ReviewPlan = { stage: streak, nextReviewAt };
     return {
         stage: streak,
