@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MIN_PAGE_SIZE, MAX_PAGE_SIZE } from "@/lib/constants/pagination";
 import { isValidFigureAlign, isValidFigureScale } from "@/lib/figure-scale";
+import { MAX_SUB_QUESTIONS, SubQuestionSchema } from "@/lib/question/sub-questions";
 
 /** PUT /api/error-items/:id 请求体（所有字段可选，前端按需发送） */
 export const updateErrorItemSchema = z.object({
@@ -29,7 +30,15 @@ export const updateErrorItemSchema = z.object({
         (value) => value === undefined || isValidFigureAlign(value),
         { message: "figureAlign must be left, center, or right" },
     ),
-    figureSource: z.enum(["svg", "image"]).optional(),
+    figureSource: z.enum(["svg", "image", "upload"]).optional(),
+    /** 并发编辑保护：客户端读取时的 updatedAt；服务端已更新则返回 409 */
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+    /** 人工修正后的小问列表；null 表示恢复为整题（旧单问题目） */
+    subQuestions: z.union([
+        z.array(SubQuestionSchema).max(MAX_SUB_QUESTIONS),
+        z.string(),
+        z.null(),
+    ]).optional(),
 });
 
 /** PATCH /api/error-items/:id/notes 请求体 */
@@ -47,6 +56,18 @@ export const batchMoveSchema = z.object({
     ids: z.array(z.string().min(1)).min(1).max(100),
     subjectId: z.string().min(1),
 });
+
+/** POST /api/error-items/batch-update 请求体：至少修改来源、年级学期或知识点标签之一 */
+export const batchUpdateSchema = z.object({
+    ids: z.array(z.string().min(1)).min(1).max(100),
+    source: z.string().trim().max(200).nullable().optional(),
+    gradeSemester: z.string().trim().max(200).nullable().optional(),
+    /** 知识点标签名；传入时替换所选错题的全部标签，空数组表示清空 */
+    knowledgePoints: z.array(z.string().trim().min(1).max(200)).max(50).nullable().optional(),
+}).refine(
+    (value) => value.source !== undefined || value.gradeSemester !== undefined || value.knowledgePoints !== undefined,
+    { message: "source, gradeSemester or knowledgePoints is required" },
+);
 
 /** POST /api/error-items/:id/geogebra 请求体（所有字段可选，后端从 DB fallback） */
 export const geogebraAnalyzeSchema = z.object({

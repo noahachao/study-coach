@@ -68,6 +68,23 @@ test('错题详情页显示各区块，编辑后保存并在刷新后保留', as
     await expect(card(page, /^解析$/)).toContainText('路程等于速度乘以时间。');
     await expect(card(page, '你的笔记 / 答案')).toContainText('暂无笔记');
 
+    // 桌面双列：题目与解析顶部对齐且同屏可见（#56）
+    const questionBox = await card(page, '题目').boundingBox();
+    const analysisBox = await card(page, /^解析$/).boundingBox();
+    expect(questionBox).not.toBeNull();
+    expect(analysisBox).not.toBeNull();
+    expect(Math.abs(questionBox!.y - analysisBox!.y)).toBeLessThan(8);
+    expect(Math.max(questionBox!.y, analysisBox!.y) + Math.min(questionBox!.height, analysisBox!.height)).toBeLessThan(900);
+
+    // 移动端恢复单列堆叠，解析排在题目之后
+    await page.setViewportSize({ width: 390, height: 844 });
+    const stackedQuestionBox = await card(page, '题目').boundingBox();
+    const stackedAnalysisBox = await card(page, /^解析$/).boundingBox();
+    expect(stackedQuestionBox).not.toBeNull();
+    expect(stackedAnalysisBox).not.toBeNull();
+    expect(stackedAnalysisBox!.y).toBeGreaterThan(stackedQuestionBox!.y);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
     // 年级有明确编辑入口，跨学段修改后持久保存。
     await page.getByRole('heading', { name: '试题信息' }).locator('..').getByRole('button', { name: '编辑' }).click();
     await page.getByRole('combobox', { name: '年级/学期' }).selectOption('高二下');
@@ -145,6 +162,108 @@ test('从原题图片截取时可擦除做题痕迹，更新后的图片落库',
     const { colors } = await inspectJpeg(page, updated.originalImageUrl, [[0.9, 0.05], [0.1, 0.05]]);
     expect(isWhite(colors[0]), `擦除处应为白色：${colors[0]}`).toBe(true);
     expect(isWhite(colors[1]), `未擦除处保持原样：${colors[1]}`).toBe(true);
+
+    expect((await page.request.delete(`/api/error-items/${item.id}/delete`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/notebooks/${notebook.id}`)).ok()).toBeTruthy();
+});
+
+test('详情页可上传清晰配图，并切换回 AI 重绘', async ({ page }) => {
+    test.setTimeout(60000);
+    await login(page);
+    const notebookRes = await page.request.post('/api/notebooks', {
+        data: { name: `上传配图测试-${Date.now()}`, stage: 'junior_high', subjectKey: 'physics' },
+    });
+    expect(notebookRes.ok()).toBeTruthy();
+    const notebook = await notebookRes.json();
+    const itemRes = await page.request.post('/api/error-items', {
+        data: {
+            subjectId: notebook.id,
+            questionText: `上传配图题目 ${Date.now() % 1000}`,
+            answerText: 's = vt',
+            analysis: '路程等于速度乘以时间。',
+            knowledgePoints: ['匀速直线运动'],
+            figureSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><rect x="5" y="5" width="90" height="50" fill="none" stroke="black"/></svg>',
+            figureSource: 'svg',
+        },
+    });
+    expect(itemRes.ok()).toBeTruthy();
+    const item = await itemRes.json();
+
+    await page.goto(`/error-items/${item.id}`);
+    await expect(page.getByRole('heading', { name: '错题详情' })).toBeVisible({ timeout: 15000 });
+
+    const saved = page.waitForResponse((response) => response.url().includes(`/api/error-items/${item.id}/figure-image`) && response.request().method() === 'PUT');
+    const chooser = page.waitForEvent('filechooser');
+    await card(page, '题目').getByRole('button', { name: '上传配图', exact: true }).click();
+    await (await chooser).setFiles(resolve('src/__tests__/fixtures/images/orientation-6.jpg'));
+    const saveResponse = await saved;
+    expect(saveResponse.ok()).toBeTruthy();
+
+    await expect.poll(async () => (await (await page.request.get(`/api/error-items/${item.id}`)).json()).figureSource).toBe('upload');
+    const updated = await (await page.request.get(`/api/error-items/${item.id}`)).json();
+    expect(updated.figureUploadImage).toMatch(/^data:image\/(png|jpeg|webp);base64,/);
+    const sourceGroup = card(page, '题目').getByRole('group', { name: '配图来源' });
+    await expect(sourceGroup.getByRole('button', { name: 'AI 重绘', exact: true })).toBeVisible();
+    await expect(sourceGroup.getByRole('button', { name: '上传配图', exact: true })).toBeVisible();
+    await expect(card(page, '题目').locator(`img[src="${updated.figureUploadImage}"]`)).toBeVisible();
+
+    await sourceGroup.getByRole('button', { name: 'AI 重绘', exact: true }).click();
+    await expect.poll(async () => (await (await page.request.get(`/api/error-items/${item.id}`)).json()).figureSource).toBe('svg');
+
+    expect((await page.request.delete(`/api/error-items/${item.id}/delete`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/notebooks/${notebook.id}`)).ok()).toBeTruthy();
+});
+
+test('多小问题目在详情页分区展示并可人工修正边界与内容', async ({ page }) => {
+    test.setTimeout(60000);
+    await login(page);
+
+    const notebookRes = await page.request.post('/api/notebooks', {
+        data: { name: `小问测试-${Date.now()}`, stage: 'junior_high', subjectKey: 'physics' },
+    });
+    expect(notebookRes.ok()).toBeTruthy();
+    const notebook = await notebookRes.json();
+    const itemRes = await page.request.post('/api/error-items', {
+        data: {
+            subjectId: notebook.id,
+            questionText: `实验步骤如下：\n（1）测量物体的速度；\n（2）计算通过的路程。`,
+            answerText: '（1）2 m/s；\n（2）6 m',
+            analysis: '先测速，再按 s = vt 计算。',
+            knowledgePoints: ['匀速直线运动'],
+        },
+    });
+    expect(itemRes.ok()).toBeTruthy();
+    const item = await itemRes.json();
+    expect(JSON.parse(item.subQuestions)).toEqual([
+        { index: 1, stem: '测量物体的速度；', answer: '2 m/s' },
+        { index: 2, stem: '计算通过的路程。', answer: '6 m' },
+    ]);
+
+    await page.goto(`/error-items/${item.id}`);
+    await expect(page.getByRole('heading', { name: '错题详情' })).toBeVisible({ timeout: 15000 });
+    const subCard = card(page, '小问');
+    await expect(subCard).toContainText('第 1 小问');
+    await expect(subCard).toContainText('测量物体的速度');
+    await expect(subCard).toContainText('2 m/s');
+    await expect(subCard).toContainText('第 2 小问');
+    await expect(subCard).toContainText('计算通过的路程');
+
+    await subCard.getByRole('button', { name: '编辑' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: '编辑小问边界与内容' })).toBeVisible();
+    const textareas = dialog.locator('textarea');
+    await expect(textareas).toHaveCount(4);
+    await textareas.first().fill('测量物体的速度并记录单位');
+    const saved = page.waitForResponse((response) => response.url().includes(`/api/error-items/${item.id}`) && response.request().method() === 'PUT');
+    await dialog.getByRole('button', { name: '保存' }).click();
+    expect((await saved).ok()).toBeTruthy();
+    await expect(dialog).not.toBeVisible();
+    await expect(subCard).toContainText('测量物体的速度并记录单位');
+
+    await page.reload();
+    await expect(card(page, '小问')).toContainText('测量物体的速度并记录单位', { timeout: 15000 });
+    const updated = await (await page.request.get(`/api/error-items/${item.id}`)).json();
+    expect(JSON.parse(updated.subQuestions)[0].stem).toBe('测量物体的速度并记录单位');
 
     expect((await page.request.delete(`/api/error-items/${item.id}/delete`)).ok()).toBeTruthy();
     expect((await page.request.delete(`/api/notebooks/${notebook.id}`)).ok()).toBeTruthy();

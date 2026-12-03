@@ -3,9 +3,12 @@
  */
 import { summarizePaperStatus } from "@/lib/exam/exam";
 import { sanitizeFigureSvg } from "@/lib/figure-svg";
-import { sanitizeFigureImage } from "@/lib/figure-image";
+import { sanitizeFigureImage, sanitizeUploadedFigureImage } from "@/lib/figure-image";
+import { normalizeFigureSource } from "@/lib/figure-scale";
 import { normalizeFigureAlign, normalizeFigureScale } from "@/lib/figure-scale";
 import { normalizeCustomAnswerSpacePx } from "@/lib/exam/exam-answer-space";
+import { parsePrintRegions, serializePrintRegions } from "@/lib/exam/exam-regions";
+import { parseQrAnchors, serializeQrAnchors } from "@/lib/exam/exam-answer-crop";
 import { normalizeExamScore } from "@/lib/exam/exam-score";
 import { normalizeQuestionType } from "@/lib/question/question-type";
 import { mapSubjectIds } from "@/lib/backup/import-parser";
@@ -83,11 +86,13 @@ export async function importExamPapers(ctx: ImportContext): Promise<void> {
             const errorItemId = question.errorItemId && errorItemOwnerMap.get(question.errorItemId) === targetUserId
                 ? errorItemIdMap.get(question.errorItemId) : undefined;
             const figureImage = sanitizeFigureImage(question.figureImage);
+            const figureUploadImage = sanitizeUploadedFigureImage(question.figureUploadImage);
             const createdQuestion = await tx.examQuestion.create({
                 data: {
                     paperId: created.id,
                     order: Number.isInteger(question.order) ? question.order : index,
                     errorItemId,
+                    bankQuestionId: typeof question.bankQuestionId === 'string' && question.bankQuestionId ? question.bankQuestionId : null,
                     sourceShortId: String(question.sourceShortId || ''),
                     status: paper.statuses[index],
                     questionText: question.questionText,
@@ -95,18 +100,63 @@ export async function importExamPapers(ctx: ImportContext): Promise<void> {
                     analysis: question.analysis,
                     figureSvg: sanitizeFigureSvg(question.figureSvg),
                     figureImage,
-                    figureSource: question.figureSource === "image" && figureImage ? "image" : "svg",
+                    figureUploadImage,
+                    figureSource: normalizeFigureSource(question.figureSource, {
+                        svg: sanitizeFigureSvg(question.figureSvg),
+                        image: figureImage,
+                        upload: figureUploadImage,
+                    }),
                     figureScale: normalizeFigureScale(question.figureScale),
                     figureAlign: normalizeFigureAlign(question.figureAlign),
                     answerSpacePx: normalizeCustomAnswerSpacePx(question.answerSpacePx),
                     score: normalizeExamScore(question.score ?? null),
                     questionType: normalizeQuestionType(question.questionType),
+                    // 旧备份无该字段；格式不合法的区域按未记录处理
+                    printRegions: serializePrintRegions(parsePrintRegions(question.printRegions) ?? []),
+                    qrMarkers: serializePrintRegions(parsePrintRegions(question.qrMarkers) ?? []),
                     error: question.error,
                 },
             });
             examQuestionIdMap.set(question.id, createdQuestion.id);
             examQuestionOwnerMap.set(question.id, targetUserId);
         }
+
+        // 作答照片页按页导入；题目的 ID 映射已在上面建好，切图只保留仍存在的题目
+        const importedPages = new Set<number>();
+        for (const [index, sheet] of paper.answerSheets.entries()) {
+            const page = Number.isInteger(sheet.raw.page) && sheet.raw.page > 0 ? sheet.raw.page : index + 1;
+            if (importedPages.has(page)) continue;
+            importedPages.add(page);
+            const crops = [];
+            for (const { raw: crop } of sheet.crops) {
+                const questionId = examQuestionIdMap.get(crop.questionId);
+                if (!questionId) continue;
+                crops.push({
+                    questionId,
+                    image: typeof crop.image === 'string' ? crop.image : '',
+                    source: ['qr', 'manual'].includes(crop.source) ? crop.source : 'qr',
+                    createdAt: crop.createdAt,
+                    updatedAt: crop.updatedAt,
+                });
+            }
+            await tx.examAnswerSheet.create({
+                data: {
+                    paperId: created.id,
+                    userId: targetUserId,
+                    page,
+                    image: typeof sheet.raw.image === 'string' ? sheet.raw.image : '',
+                    width: Number.isInteger(sheet.raw.width) && sheet.raw.width > 0 ? sheet.raw.width : 1,
+                    height: Number.isInteger(sheet.raw.height) && sheet.raw.height > 0 ? sheet.raw.height : 1,
+                    anchors: serializeQrAnchors(parseQrAnchors(sheet.raw.anchors) ?? []),
+                    createdAt: sheet.createdAt,
+                    updatedAt: sheet.updatedAt,
+                    crops: { create: crops },
+                },
+            });
+            stats.examAnswerSheetsCreated++;
+            stats.examAnswerCropsCreated += crops.length;
+        }
+
         examPaperIdMap.set(raw.id, created.id);
         stats.examPapersCreated++;
     }

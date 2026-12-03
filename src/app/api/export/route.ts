@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { gzipSync } from "node:zlib";
 import { internalError, forbidden } from "@/lib/api-errors";
@@ -20,6 +21,30 @@ import { recordEvent } from "@/lib/telemetry/server";
 
 const logger = createLogger('api:export');
 
+/** 备份逐批读取错题，千级数据时不一次性把全部原图、动画等大字段载入内存 */
+const EXPORT_ERROR_ITEM_BATCH_SIZE = 200;
+
+type ExportErrorItemRow = Prisma.ErrorItemGetPayload<{ include: { tags: true } }>;
+
+/** 按 id 游标分批读取错题及标签，顺序稳定且不依赖 OFFSET */
+async function fetchExportErrorItems(where: Prisma.ErrorItemWhereInput): Promise<ExportErrorItemRow[]> {
+    const rows: ExportErrorItemRow[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+        const batch = await prisma.errorItem.findMany({
+            where,
+            include: { tags: true },
+            orderBy: { id: 'asc' },
+            take: EXPORT_ERROR_ITEM_BATCH_SIZE,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        rows.push(...batch);
+        if (batch.length < EXPORT_ERROR_ITEM_BATCH_SIZE) break;
+        cursor = batch[batch.length - 1].id;
+    }
+    return rows;
+}
+
 export const GET = withUser(async (req: Request, { user, session }: AuthenticatedContext) => {
     const { searchParams } = new URL(req.url);
     const exportAll = searchParams.get('all') === 'true';
@@ -38,6 +63,21 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
             where: userFilter,
         });
 
+        // 共享关系随所有者备份导出：记录成员邮箱与角色，导入时按邮箱重建（version 27）
+        const notebookShares = await prisma.notebookShare.findMany({
+            where: exportAll ? {} : { subject: { userId: user.id } },
+            select: {
+                id: true,
+                subjectId: true,
+                role: true,
+                status: true,
+                createdAt: true,
+                updatedAt: true,
+                member: { select: { email: true, name: true } },
+                invitedBy: { select: { email: true } },
+            },
+        });
+
         // 系统标签按 tagSet 分组导出，避免不同体系的系统标签混淆
         const systemTags = await prisma.knowledgeTag.findMany({
             where: {
@@ -51,12 +91,11 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
             },
         });
 
-        const errorItems = await prisma.errorItem.findMany({
-            where: userFilter,
-            include: {
-                tags: true,
-            },
-        });
+        // 个人备份包含自有错题本中的全部题目（成员录入的题 userId 不同，仍归属该错题本）
+        const errorItemWhere: Prisma.ErrorItemWhereInput = exportAll
+            ? {}
+            : { OR: [{ userId: user.id }, { subject: { userId: user.id } }] };
+        const errorItems = await fetchExportErrorItems(errorItemWhere);
 
         const reviewSchedules = await prisma.reviewSchedule.findMany({
             where: exportAll
@@ -76,10 +115,19 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
             where: userFilter,
             include: {
                 questions: { orderBy: { order: 'asc' } },
+                answerSheets: {
+                    orderBy: { page: 'asc' },
+                    include: { crops: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
+                },
             },
         });
 
         const paperGroups = await prisma.paperGroup.findMany({
+            where: userFilter,
+        });
+
+        // 自定义题型按用户隔离；备份后错题的 questionType key 才能在导入端还原名称
+        const customQuestionTypes = await prisma.customQuestionType.findMany({
             where: userFilter,
         });
 
@@ -127,6 +175,17 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
                 mobileNavFourth: user.mobileNavFourth,
             },
             subjects,
+            notebookShares: notebookShares.map((share) => ({
+                id: share.id,
+                subjectId: share.subjectId,
+                memberEmail: share.member.email,
+                memberName: share.member.name,
+                invitedByEmail: share.invitedBy.email,
+                role: share.role,
+                status: share.status,
+                createdAt: share.createdAt,
+                updatedAt: share.updatedAt,
+            })),
             systemTags: sortTagsByParent(systemTags),
             customTags: sortTagsByParent(customTags),
             errorItems: errorItems.map((item) => ({
@@ -147,8 +206,13 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
                     answerSpacePx: normalizeCustomAnswerSpacePx(question.answerSpacePx),
                     score: normalizeExamScore(question.score ?? null),
                 })),
+                answerSheets: paper.answerSheets.map(({ userId: _sheetUserId, paperId: _sheetPaperId, crops, ...sheet }) => ({
+                    ...sheet,
+                    crops: crops.map(({ sheetId: _cropSheetId, ...crop }) => crop),
+                })),
             })),
             paperGroups,
+            customQuestionTypes,
             questionBanks,
             ttsSpeeches,
             importTasks,
@@ -160,6 +224,7 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
             userId: user.id,
             scope: exportAll ? 'all' : 'user',
             subjectsCount: subjects.length,
+            notebookSharesCount: notebookShares.length,
             systemTagsCount: systemTags.length,
             customTagsCount: customTags.length,
             errorItemsCount: errorItems.length,
@@ -171,6 +236,7 @@ export const GET = withUser(async (req: Request, { user, session }: Authenticate
             importBatchesCount: importBatches.length,
             ttsSpeechesCount: ttsSpeeches.length,
             questionBanksCount: questionBanks.length,
+            customQuestionTypesCount: customQuestionTypes.length,
         }, 'Data export completed');
 
         void recordEvent("data_exported", { scope: exportAll ? "all" : "user", rows: rowsBucket(errorItems.length) });

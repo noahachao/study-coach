@@ -7,10 +7,15 @@ import type { NormalizedImportData } from "@/lib/backup/import-parser";
 /** 导入统计，随响应返回 */
 export interface ImportStats {
     subjectsCreated: number;
+    notebookSharesCreated: number;
+    notebookSharesUpdated: number;
+    notebookSharesSkipped: number;
     tagsCreated: number;
     errorItemsCreated: number;
     reviewSchedulesCreated: number;
     examPapersCreated: number;
+    examAnswerSheetsCreated: number;
+    examAnswerCropsCreated: number;
     preferencesRestored: boolean;
     practiceRecordsCreated: number;
     practiceQuestionsCreated: number;
@@ -21,6 +26,7 @@ export interface ImportStats {
     importBatchesCreated: number;
     questionBanksCreated: number;
     bankQuestionsCreated: number;
+    customQuestionTypesCreated: number;
     extensionsImported: Record<string, number>;
 }
 
@@ -82,10 +88,15 @@ export function createImportContext({ tx, user, importAll, normalized }: ImportW
         normalized,
         stats: {
             subjectsCreated: 0,
+            notebookSharesCreated: 0,
+            notebookSharesUpdated: 0,
+            notebookSharesSkipped: 0,
             tagsCreated: 0,
             errorItemsCreated: 0,
             reviewSchedulesCreated: 0,
             examPapersCreated: 0,
+            examAnswerSheetsCreated: 0,
+            examAnswerCropsCreated: 0,
             preferencesRestored: false,
             practiceRecordsCreated: 0,
             practiceQuestionsCreated: 0,
@@ -96,6 +107,7 @@ export function createImportContext({ tx, user, importAll, normalized }: ImportW
             importBatchesCreated: 0,
             questionBanksCreated: 0,
             bankQuestionsCreated: 0,
+            customQuestionTypesCreated: 0,
             extensionsImported: {},
         },
         masteryIds: new Set<string>(),

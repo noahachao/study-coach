@@ -8,9 +8,11 @@ import { createLogger } from "@/lib/logger";
 import { describeQuestion, findRunningTask, reserveBackgroundTask, runReservedTask } from "@/lib/background-tasks";
 import { resolveNotebookScope, SUBJECT_DISPLAY_NAMES } from "@/lib/notebook-scope";
 import { consumeAiQuota } from "@/lib/ai-quota";
+import { getActiveCustomQuestionTypes } from "@/lib/question/custom-question-type-store";
 import { withRecoverableResponse } from "@/lib/recoverable-response";
 import { reanswerSchema } from "@/lib/schemas/error-items";
 import { trackReanswer } from "@/lib/telemetry/events";
+import { canWriteNotebook, resolveErrorItemRole, subjectAccessSelect } from "@/lib/notebook-access";
 
 const logger = createLogger('api:error-items:reanswer');
 
@@ -38,10 +40,10 @@ async function handlePost(
                 gradeSemester: true,
                 questionType: true,
                 tags: { select: { name: true } },
-                subject: { select: { name: true, stage: true, subjectKey: true } },
+                subject: { select: { name: true, stage: true, subjectKey: true, ...subjectAccessSelect(user.id) } },
             },
         });
-        if (!item || item.userId !== user.id) {
+        if (!item || !canWriteNotebook(resolveErrorItemRole(user.id, item))) {
             return notFound("Item not found");
         }
         if (!item.questionText?.trim()) {
@@ -76,6 +78,7 @@ async function handlePost(
             return limited;
         }
 
+        const customQuestionTypes = await getActiveCustomQuestionTypes(user.id);
         const result = await runReservedTask(handle, async () =>
             trackReanswer(async () => (await getAIService({ userId: user.id, kind: 'reanswer' })).reanswerQuestion(
                 questionText,
@@ -84,7 +87,7 @@ async function handlePost(
                 image,
                 item.gradeSemester,
                 undefined,
-                { questionType: item.questionType, knowledgePoints: item.tags?.map((tag) => tag.name) ?? [] },
+                { questionType: item.questionType, knowledgePoints: item.tags?.map((tag) => tag.name) ?? [], customQuestionTypes },
             ))
         );
         if (!result.answerText.trim() && !result.analysis.trim()) {

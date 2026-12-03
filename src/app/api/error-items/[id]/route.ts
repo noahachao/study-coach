@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
-import { forbidden, notFound, badRequest, validationError, internalError } from "@/lib/api-errors";
+import { forbidden, notFound, badRequest, validationError, conflict, internalError } from "@/lib/api-errors";
 import { withUser } from "@/lib/api-handler";
 import type { AuthenticatedContext } from "@/lib/api-handler";
 import { createLogger } from "@/lib/logger";
@@ -11,6 +11,8 @@ import { getDefaultPaperLevelGroupId } from "@/lib/paper-level";
 import { isValidFigureAlign, isValidFigureScale } from "@/lib/figure-scale";
 import { updateErrorItemSchema } from "@/lib/schemas/error-items";
 import { normalizeQuestionType } from "@/lib/question/question-type";
+import { serializeSubQuestions } from "@/lib/question/sub-questions";
+import { canWriteNotebook, getErrorItemRole, getNotebookRole } from "@/lib/notebook-access";
 
 const logger = createLogger('api:error-items:id');
 
@@ -34,8 +36,8 @@ export const GET = withUser(async (_req: Request, { user, params }: RouteContext
             return notFound("Item not found");
         }
 
-        // Ensure the user owns this item
-        if (errorItem.userId !== user.id) {
+        // 所有者或共享成员可读；只读成员也可查看
+        if (!(await getErrorItemRole(user.id, id))) {
             return forbidden("Not authorized to access this item");
         }
 
@@ -54,7 +56,7 @@ export const PUT = withUser(async (req: Request, { user, params }: RouteContext 
         if (!parsed.success) {
             return validationError("Invalid request body", parsed.error.issues);
         }
-        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId,  wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, source } = parsed.data;
+        const { knowledgePoints, gradeSemester, paperLevel, questionText, answerText, analysis, subjectId,  wrongAnswerText, mistakeAnalysis, mistakeStatus, geogebraCommands, difficultyStars, questionType, source, subQuestions, expectedUpdatedAt } = parsed.data;
         const { figureScale, figureAlign, figureSource } = parsed.data;
         if (figureScale !== undefined && !isValidFigureScale(figureScale)) {
             return badRequest("figureScale must be an integer from 10 to 200");
@@ -90,8 +92,13 @@ export const PUT = withUser(async (req: Request, { user, params }: RouteContext 
             return notFound("Item not found");
         }
 
-        if (errorItem.userId !== user.id) {
+        if (!canWriteNotebook(await getErrorItemRole(user.id, id))) {
             return forbidden("Not authorized to update this item");
+        }
+
+        // 共享成员可能同时编辑同一题：客户端带上读取时的 updatedAt，过期则返回 409 由前端重新加载
+        if (expectedUpdatedAt && errorItem.updatedAt.getTime() !== new Date(expectedUpdatedAt).getTime()) {
+            return conflict("ITEM_UPDATED_BY_OTHER");
         }
 
         // 构建更新数据
@@ -121,9 +128,8 @@ export const PUT = withUser(async (req: Request, { user, params }: RouteContext 
         if (wrongAnswerText !== undefined) updateData.wrongAnswerText = wrongAnswerText || null;
         if (mistakeAnalysis !== undefined) updateData.mistakeAnalysis = mistakeAnalysis || null;
         if (subjectId !== undefined) {
-            // 验证目标错题本存在且属于该用户
-            const targetSubject = await prisma.subject.findUnique({ where: { id: subjectId } });
-            if (!targetSubject || targetSubject.userId !== user.id) {
+            // 目标错题本须存在且当前账号可写（所有者或 edit 成员）
+            if (!canWriteNotebook(await getNotebookRole(user.id, subjectId))) {
                 return forbidden("Not authorized to move to this notebook");
             }
             updateData.subjectId = subjectId === "" ? null : subjectId;
@@ -140,6 +146,8 @@ export const PUT = withUser(async (req: Request, { user, params }: RouteContext 
         if (difficultyStars !== undefined) updateData.difficultyStars = difficultyStars;
         if (normalizedQuestionType !== undefined) updateData.questionType = normalizedQuestionType;
         if (source !== undefined) updateData.source = source?.trim() || null;
+        // 人工修正小问边界与内容；null/空数组恢复为整题展示
+        if (subQuestions !== undefined) updateData.subQuestions = serializeSubQuestions(subQuestions);
 
         logger.info({ id }, 'Updating error item');
 

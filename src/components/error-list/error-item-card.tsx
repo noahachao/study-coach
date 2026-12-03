@@ -10,6 +10,9 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useQuestionNo } from "@/contexts/QuestionNumberingContext";
+import { useQuestionTypes } from "@/lib/hooks/use-question-types";
+import { questionTypeDisplayName } from "@/lib/question/custom-question-type";
+import { QUESTION_TYPE_NAMES_EN, QUESTION_TYPE_NAMES_ZH } from "@/lib/question/question-type";
 import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { formatDateTime } from "@/lib/date-time";
 import { getItemTags } from "@/lib/tags/item-tags";
@@ -35,10 +38,14 @@ export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, sele
     const { t, language } = useLanguage();
     const questionNo = useQuestionNo()(item);
     const { timeZone } = useTimeZone();
+    const { types: customTypes } = useQuestionTypes();
     const [tagsExpanded, setTagsExpanded] = useState(false);
+    const [imageFailed, setImageFailed] = useState(false);
     const tags = getItemTags(item);
     const hiddenCount = tags.length - VISIBLE_TAGS;
     const status = item.masteryStatus ?? "new";
+    // 卡片缩略图走原图接口，浏览器只加载进入视口的图片；更新时间保证换图后缓存失效
+    const imageUrl = `/api/error-items/${encodeURIComponent(item.id)}/image?v=${new Date(item.updatedAt).getTime()}`;
 
     return (
         <div className="relative animate-in fade-in duration-300">
@@ -72,10 +79,20 @@ export function ErrorItemCard({ item, selectMode, selected, onToggleSelect, sele
                     </CardHeader>
                     <CardContent>
                         <QuestionSummary text={item.questionText} maxLength={SUMMARY_LENGTH} className="text-sm line-clamp-3" />
+                        {item.hasFigure && !imageFailed && (
+                            <img
+                                src={imageUrl}
+                                alt={t.notebook.figurePreview}
+                                loading="lazy"
+                                decoding="async"
+                                className="mt-2 h-24 w-full rounded-lg bg-muted object-cover"
+                                onError={() => setImageFailed(true)}
+                            />
+                        )}
                         <div className="flex flex-wrap items-center gap-2 mt-3">
                             {item.questionType && (
                                 <Badge variant="outline" className="text-xs bg-background">
-                                    {t.questionType.names?.[item.questionType] || item.questionType}
+                                    {questionTypeDisplayName(item.questionType, customTypes, language, language === "zh" ? QUESTION_TYPE_NAMES_ZH : QUESTION_TYPE_NAMES_EN)}
                                 </Badge>
                             )}
                             <Badge variant="secondary" className="text-xs">

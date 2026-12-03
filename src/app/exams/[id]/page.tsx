@@ -5,22 +5,25 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useTimeZone } from "@/contexts/TimeZoneContext";
 import { answeredDateToISOString, formatDateTime } from "@/lib/date-time";
-import { ClipboardCheck, Loader2, Printer, RotateCcw, Save, Trash2 } from "lucide-react";
+import { ClipboardCheck, ImagePlus, Loader2, Printer, RotateCcw, Save, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BackButton } from "@/components/ui/back-button";
 import { PageLoading } from "@/components/ui/page-loading";
+import { ExamAnswerUploadDialog } from "@/components/exam/exam-answer-upload-dialog";
 import { ExamFigureScaleBar } from "@/components/exam/exam-figure-scale-bar";
 import { ExamStatusBadge } from "@/components/exam/exam-status-badge";
 import { ExamDetailQuestions } from "./exam-detail-questions";
+import { createSubQuestionResultDraft, draftToSubResultsPayload } from "@/components/sub-question-result-editor";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { usePageTitle } from "@/lib/page-title";
 import { apiClient, ApiError } from "@/lib/api-client";
 import { useRunningTask } from "@/lib/hooks/use-running-task";
 import { formatExamScore, summarizeExamScores } from "@/lib/exam/exam-score";
-import type { FigureAlign } from "@/lib/figure-scale";
-import type { ExamPaperDetail, PracticeResult } from "@/types/api";
+import type { FigureAlign, FigureSource } from "@/lib/figure-scale";
+import type { ExamResultDraft, SubQuestionResultDraft } from "@/components/sub-question-result-editor";
+import type { ExamPaperDetail } from "@/types/api";
 import { confirmDialog, toast } from "@/lib/feedback";
 
 const POLL_INTERVAL_MS = 3000;
@@ -34,12 +37,13 @@ export default function ExamDetailPage() {
     const [paper, setPaper] = useState<ExamPaperDetail | null>(null);
     usePageTitle(t.exam.title, paper?.title);
     const [notFound, setNotFound] = useState(false);
-    // 录入模式下各题的待保存结果；null 表示未在录入
-    const [draft, setDraft] = useState<Record<string, PracticeResult | null> | null>(null);
+    // 录入模式下各题的待保存结果；null 表示未在录入。多小问题目保存逐问草稿
+    const [draft, setDraft] = useState<Record<string, ExamResultDraft> | null>(null);
     const [takenAt, setTakenAt] = useState(formatDateTime(new Date(), "yyyy-MM-dd", timeZone));
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
     const [uniformPreview, setUniformPreview] = useState<{ scale: number | null; align: FigureAlign | null }>({ scale: null, align: null });
+    const [answerUploadOpen, setAnswerUploadOpen] = useState(false);
 
     // 重试失败题目：同一试卷同一时刻只允许一个生成任务；刷新后若任务仍在进行，禁用按钮
     const retryTarget = `exam-paper:${paperId}:generate`;
@@ -69,12 +73,21 @@ export default function ExamDetailPage() {
     if (!paper) return <PageLoading label={t.common.loading} />;
 
     const readyCount = paper.questions.filter((question) => question.status === "ready").length;
-    const recorded = paper.questions.some((question) => question.attempts.length > 0);
+    // 批改进度只计已生成的题；失败题无法录入结果，不算在分母里
+    const gradedCount = paper.questions.filter((question) => question.status === "ready" && question.attempts.length > 0).length;
     const hasFailed = paper.questions.some((question) => question.status === "failed");
     const recordable = paper.questions.filter((question) => question.status === "ready" && question.errorItemId);
     const figureQuestions = paper.questions.filter((question) => question.status === "ready" && Boolean(question.figureSvg || question.figureImage));
 
-    const selectedCount = draft ? recordable.filter((question) => draft[question.id]).length : 0;
+    const isDraftSelected = (question: typeof recordable[number]) => {
+        const entry = draft?.[question.id];
+        if (!entry) return false;
+        if ((question.subQuestions?.length ?? 0) > 0) {
+            return draftToSubResultsPayload(entry.subResults ?? createSubQuestionResultDraft(question.subQuestions ?? [])) !== null;
+        }
+        return Boolean(entry.result);
+    };
+    const selectedCount = draft ? recordable.filter(isDraftSelected).length : 0;
 
     // 每次录入都是新的一次作答，从空白开始
     const startRecording = () => {
@@ -91,8 +104,17 @@ export default function ExamDetailPage() {
             await apiClient.post(`/api/exams/${paper.id}/results`, {
                 takenAt: answeredDateToISOString(takenAt, timeZone),
                 results: recordable
-                    .filter((question) => draft[question.id])
-                    .map((question) => ({ questionId: question.id, result: draft[question.id] })),
+                    .filter(isDraftSelected)
+                    .map((question) => {
+                        const entry = draft[question.id];
+                        if ((question.subQuestions?.length ?? 0) > 0) {
+                            return {
+                                questionId: question.id,
+                                subResults: draftToSubResultsPayload(entry.subResults ?? createSubQuestionResultDraft(question.subQuestions ?? [])),
+                            };
+                        }
+                        return { questionId: question.id, result: entry.result ?? null };
+                    }),
             });
             setDraft(null);
             setMessage(t.exam.resultsSaved);
@@ -142,7 +164,7 @@ export default function ExamDetailPage() {
         } : prev));
     };
 
-    const saveQuestionFigureSource = async (questionId: string, figureSource: 'svg' | 'image') => {
+    const saveQuestionFigureSource = async (questionId: string, figureSource: FigureSource) => {
         await apiClient.patch(`/api/exams/${paper.id}`, { questionId, figureSource });
         setPaper((prev) => (prev ? {
             ...prev,
@@ -191,9 +213,12 @@ export default function ExamDetailPage() {
                     <div className="flex-1 min-w-0 space-y-2">
                         <h1 className="text-xl sm:text-2xl font-bold tracking-tight break-words">{paper.title}</h1>
                         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                            <ExamStatusBadge status={paper.status} recorded={recorded} />
+                            <ExamStatusBadge status={paper.status} gradedCount={gradedCount} totalCount={readyCount} />
                             {paper.mode === 'original' && <Badge variant="secondary">{t.exam.modes.original}</Badge>}
                             <span>{t.exam.progress.replace("{ready}", String(readyCount)).replace("{total}", String(paper.questions.length))}</span>
+                            {readyCount > 0 && (
+                                <span>{t.exam.gradedProgress.replace("{graded}", String(gradedCount)).replace("{total}", String(readyCount))}</span>
+                            )}
                             {readyScoreSummary.total !== null && (
                                 <span>
                                     {t.exam.totalScore.replace("{total}", formatExamScore(readyScoreSummary.total))}
@@ -214,6 +239,12 @@ export default function ExamDetailPage() {
                             {t.exam.print}
                         </Button>
                     </Link>
+                    {readyCount > 0 && (
+                        <Button variant="outline" size="sm" onClick={() => setAnswerUploadOpen(true)}>
+                            <ImagePlus className="mr-2 h-4 w-4" />
+                            {t.exam.answerUpload.entry}
+                        </Button>
+                    )}
                     {!draft && recordable.length > 0 && (
                         <Button size="sm" onClick={startRecording}>
                             <ClipboardCheck className="mr-2 h-4 w-4" />
@@ -264,7 +295,8 @@ export default function ExamDetailPage() {
                     groupByType={paper.groupByType}
                     questions={paper.questions}
                     draft={draft}
-                    onResultChange={(questionId, result) => setDraft((prev) => (prev ? { ...prev, [questionId]: result } : prev))}
+                    onResultChange={(questionId, result) => setDraft((prev) => (prev ? { ...prev, [questionId]: { ...prev[questionId], result } } : prev))}
+                    onSubResultChange={(questionId, value: SubQuestionResultDraft[]) => setDraft((prev) => (prev ? { ...prev, [questionId]: { ...prev[questionId], subResults: value } } : prev))}
                     onDeleteAttempt={deleteAttempt}
                     onRegenerated={load}
                     uniformPreview={uniformPreview}
@@ -287,6 +319,13 @@ export default function ExamDetailPage() {
                         </div>
                     </div>
                 )}
+
+                <ExamAnswerUploadDialog
+                    paper={paper}
+                    open={answerUploadOpen}
+                    onClose={() => setAnswerUploadOpen(false)}
+                    onChanged={load}
+                />
             </div>
         </main>
     );

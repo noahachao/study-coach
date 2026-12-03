@@ -161,6 +161,7 @@ export async function importErrorItems(ctx: ImportContext): Promise<void> {
                 questionText: raw.questionText,
                 answerText: raw.answerText,
                 analysis: raw.analysis,
+                analysisFigureSvg: item.analysisFigureSvg,
                 wrongAnswerText: raw.wrongAnswerText,
                 mistakeAnalysis: raw.mistakeAnalysis,
                 mistakeStatus: raw.mistakeStatus,
@@ -176,6 +177,7 @@ export async function importErrorItems(ctx: ImportContext): Promise<void> {
                 hasFigure: item.hasFigure,
                 figureSvg: item.figureSvg,
                 figureImage: item.figureImage,
+                figureUploadImage: item.figureUploadImage,
                 figureSource: item.figureSource,
                 figureScale: item.figureScale,
                 figureAlign: item.figureAlign,
@@ -185,6 +187,7 @@ export async function importErrorItems(ctx: ImportContext): Promise<void> {
                 svgAnimationEn: item.svgAnimationEn,
                 lastPractice: item.lastPractice,
                 questionType: item.questionType,
+                subQuestions: item.subQuestions,
                 // 掌握概率与评估时间成对保留，缺任一项则导入后重新评估
                 ...(item.masteryProbability !== null && item.masteryEvaluatedAt ? {
                     masteryProbability: item.masteryProbability,

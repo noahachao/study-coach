@@ -4,10 +4,11 @@ import type { ParsedQuestionFromSchema } from './schema';
 
 // Import and re-export MistakeStatus from the single source of truth
 import type { MistakeStatus } from '@/lib/question/mistake-status';
-import type { QuestionType } from '@/lib/question/question-type';
+import type { CustomQuestionTypeInfo } from '@/lib/question/custom-question-type';
 import type { NarrationSegment } from '../svg-animation';
 import type { DictationDraft } from './dictation-parser';
 import type { DictationLang } from '@/lib/dictation/types';
+import type { ThinkingLevel } from './thinking-level';
 export type { MistakeStatus };
 
 export type DifficultyLevel = 'easy' | 'medium' | 'hard' | 'harder';
@@ -25,13 +26,15 @@ export interface ReanswerQuestionResult {
     mistakeStatus: MistakeStatus;
     subject?: string; // AI 判断的学科，自定义模板未输出时为空
     difficultyStars?: number | null; // AI 评定的难度星级 1~5，未输出时为空
-    questionType?: QuestionType | null; // AI 判断的题型，未输出或无法识别时为空
+    questionType?: string | null; // AI 判断的题型（内置 key 或 custom_N），未输出或无法识别时为空
 }
 
 /** 重新解题时用于选择题型专属讲解规则的受控上下文。 */
 export interface ReanswerContext {
     questionType?: string | null;
     knowledgePoints?: readonly string[];
+    /** 用户自定义题型：匹配当前题型时使用其讲解说明 */
+    customQuestionTypes?: readonly CustomQuestionTypeInfo[];
 }
 
 export type { FigureResult } from './schema';
@@ -99,6 +102,10 @@ export interface TagSuggestionInput {
     gradeSemester?: string | null;
     /** 该学段没有内置课程知识点：允许 AI 自行命名，allowedTags 仅供优先复用 */
     allowCustom?: boolean;
+    /** 用户自定义题型：提示词会带上名称与说明，AI 可输出对应 key */
+    customQuestionTypes?: readonly CustomQuestionTypeInfo[];
+    /** 多小问题目：逐问选择知识点，整题 tags 仍作为汇总 */
+    subQuestions?: readonly { index: number; stem: string; answer: string }[];
 }
 
 export type { TagSuggestionResult } from './schema';
@@ -115,11 +122,13 @@ export interface CandidateTags {
 export interface AIService {
     /** 只识别年级学期，用于直接录入或外部识别结果缺少年级的情况。 */
     recognizeGrade(questionText: string): Promise<string | null>;
-    analyzeImage(imageBase64: string, mimeType?: string, language?: 'zh' | 'en', grade?: GradeLevel | null, subject?: string | null, gradeSemester?: string | null, candidateTags?: CandidateTags, referenceText?: string | null): Promise<ParsedQuestionFromSchema>;
+    analyzeImage(imageBase64: string, mimeType?: string, language?: 'zh' | 'en', grade?: GradeLevel | null, subject?: string | null, gradeSemester?: string | null, candidateTags?: CandidateTags, referenceText?: string | null, customQuestionTypes?: readonly CustomQuestionTypeInfo[]): Promise<ParsedQuestionFromSchema>;
     /** originalFigureSvg：原题的 SVG 配图，新题需要配图时据此重新绘制 */
     generateSimilarQuestion(originalQuestion: string, knowledgePoints: string[], language?: 'zh' | 'en', difficulty?: DifficultyLevel, gradeSemester?: string | null, originalFigureSvg?: string | null): Promise<ParsedQuestionFromSchema>;
     /** 根据题目图片单独重绘配图 */
     generateFigureSvg(imageBase64: string, mimeType: string, questionText?: string | null): Promise<FigureResult>;
+    /** 为解析生成配图：解析无需用图说明时 figureSvg 为 null */
+    generateAnalysisFigure(questionText: string, analysis: string, figureSvg?: string | null): Promise<FigureResult>;
     reanswerQuestion(questionText: string, language?: 'zh' | 'en', subject?: string | null, imageBase64?: string, gradeSemester?: string | null, candidateTags?: CandidateTags, context?: ReanswerContext): Promise<ReanswerQuestionResult>;
     analyzeForGeogebra(questionText: string, answerText: string, analysis: string, previousErrors?: string): Promise<GeogebraAnalysisResult>;
     /** 只修复各字段中的 LaTeX 语法，返回 AI 修复后的字段内容 */
@@ -147,6 +156,8 @@ export interface AIConfig {
     authToken?: string;
     baseUrl?: string;
     model?: string;
+    /** 思考等级：按渠道接口格式发送；空表示沿用服务端默认行为 */
+    thinkingLevel?: ThinkingLevel;
     /** 附加请求头（兼容接口要求客户端标识时使用，如 MiniMax Code） */
     headers?: Record<string, string>;
     // Azure OpenAI 特有字段

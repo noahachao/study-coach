@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { sanitizeFigureSvg } from '../figure-svg';
 import { parseRecognizedGrade } from '@/lib/question/question-grade';
 import { normalizeQuestionType } from '@/lib/question/question-type';
-import type { QuestionType } from '@/lib/question/question-type';
+import { MAX_SUB_QUESTIONS, SubQuestionSchema } from '@/lib/question/sub-questions';
 
 /**
  * Zod schema for validating AI-parsed questions
@@ -29,6 +29,8 @@ export const ParsedQuestionSchema = z.object({
     figureSvg: z.string().nullable().optional(), // AI 重绘的 SVG 配图（已净化）
     figureImage: z.string().nullable().optional(), // 识别时裁剪的原配图（PNG data URI），重绘失败或选择原图时显示
     source: z.string().trim().max(200).nullish(), // 用户填写的错题来源（如「期中试卷」），AI 不输出
+    /** 多小问题目按编号拆出的独立小问；单小问或旧版模型未输出时为空 */
+    subQuestions: z.array(SubQuestionSchema).max(MAX_SUB_QUESTIONS).optional(),
 });
 
 /**
@@ -135,7 +137,7 @@ export const MAX_DIFFICULTY_STARS = 5;
  * 解析 AI 给出的题型：接受标准 key 或中英文别名，无法识别时返回 null。
  * 绝不因此字段导致整体解析失败。
  */
-export function parseQuestionType(value: unknown): QuestionType | null {
+export function parseQuestionType(value: unknown): string | null {
     return normalizeQuestionType(value);
 }
 
@@ -159,11 +161,32 @@ export function parseDifficultyStars(value: unknown): number | null {
     return rounded >= MIN_DIFFICULTY_STARS && rounded <= MAX_DIFFICULTY_STARS ? rounded : null;
 }
 
+/** 单个小问的 AI 知识点建议：tags 为核心，auxTags 为辅助 */
+export interface SubQuestionTagSuggestion {
+    index: number;
+    tags: string[];
+    auxTags: string[];
+}
+
 export interface TagSuggestionResult {
     tags: string[];
     difficultyStars: number | null;
-    /** AI 判断的题型 key，未给出或无法识别时为空 */
-    questionType: QuestionType | null;
+    /** AI 判断的题型 key（内置或 custom_N），未给出或无法识别时为空 */
+    questionType: string | null;
+    /** 多小问题目逐问建议；单小问或旧版模型未输出时为空 */
+    subTags?: SubQuestionTagSuggestion[];
+}
+
+/** 按可选清单过滤标签名：复用已有标签优先，allowCustom 时保留自行命名的名称 */
+function filterSuggestionTags(values: string[], allowed: Set<string>, allowCustom: boolean): string[] {
+    const known: string[] = [];
+    const created: string[] = [];
+    for (const tag of values.map((value) => value.trim())) {
+        if (!tag || known.includes(tag) || created.includes(tag)) continue;
+        if (allowed.has(tag)) known.push(tag);
+        else if (allowCustom) created.push(tag);
+    }
+    return (allowCustom ? [...known, ...created] : known).slice(0, MAX_KNOWLEDGE_TAGS);
 }
 
 /**
@@ -175,21 +198,26 @@ export function parseTagSuggestion(text: string, allowedTags: string[], allowCus
         tags: z.array(z.string()),
         difficultyStars: z.unknown().optional(),
         questionType: z.unknown().optional(),
+        subTags: z.array(z.object({
+            index: z.coerce.number().int().min(1).max(MAX_SUB_QUESTIONS),
+            tags: z.array(z.string()).optional(),
+            auxTags: z.array(z.string()).optional(),
+        })).optional(),
     }).parse(extractJsonObject(text));
     const allowed = new Set(allowedTags);
-    const known: string[] = [];
-    const created: string[] = [];
-    for (const tag of parsed.tags.map((value) => value.trim())) {
-        if (!tag || known.includes(tag) || created.includes(tag)) continue;
-        if (allowed.has(tag)) known.push(tag);
-        else if (allowCustom) created.push(tag);
-    }
-    // 复用已有标签优先，让同一错题本的知识点名称逐步收敛
-    const result = allowCustom ? [...known, ...created] : known;
+    const subTags = (parsed.subTags ?? [])
+        .map((entry) => ({
+            index: entry.index,
+            tags: filterSuggestionTags(entry.tags ?? [], allowed, allowCustom),
+            auxTags: filterSuggestionTags(entry.auxTags ?? [], allowed, allowCustom),
+        }))
+        .filter((entry) => entry.tags.length > 0 || entry.auxTags.length > 0)
+        .sort((a, b) => a.index - b.index);
     return {
-        tags: result.slice(0, MAX_KNOWLEDGE_TAGS),
+        tags: filterSuggestionTags(parsed.tags, allowed, allowCustom),
         difficultyStars: parseDifficultyStars(parsed.difficultyStars),
         questionType: parseQuestionType(parsed.questionType),
+        ...(subTags.length > 0 ? { subTags } : {}),
     };
 }
 

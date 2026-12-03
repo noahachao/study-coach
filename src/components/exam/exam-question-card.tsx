@@ -14,11 +14,17 @@ import { QuestionFigure } from "@/components/question-figure";
 import { FigureScaleEditor } from "@/components/error-detail/figure-scale-editor";
 import { ExamQuestionRegenerate } from "@/components/exam/exam-question-regenerate";
 import { ExamQuestionScoreInput } from "@/components/exam/exam-question-score-input";
+import { SubQuestionResultEditor, createSubQuestionResultDraft } from "@/components/sub-question-result-editor";
+import { apiClient } from "@/lib/api-client";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useQuestionNo } from "@/contexts/QuestionNumberingContext";
 import { stripFigureDescriptions } from "@/lib/question/question-similarity";
-import type { FigureAlign } from "@/lib/figure-scale";
+import type { FigureAlign, FigureSource } from "@/lib/figure-scale";
+import type { ExamResultDraft, SubQuestionResultDraft } from "@/components/sub-question-result-editor";
 import type { ExamMode, ExamQuestionDetail, PracticeResult } from "@/types/api";
+
+/** 试卷逐小问 AI 判题超时，与练习判题一致 */
+const EXAM_SUB_GRADE_TIMEOUT = 180000;
 
 interface ExamQuestionCardProps {
     paperId: string;
@@ -27,8 +33,11 @@ interface ExamQuestionCardProps {
     /** 显示题号；缺省用卷内 order。按题型分大题时为全卷连续编号 */
     displayNumber?: number;
     /** 录入模式下的待保存结果；undefined 表示非录入模式 */
-    editingResult?: PracticeResult | null;
+    editingResult?: ExamResultDraft | null;
+    /** 单问题目：标记整题结果 */
     onResultChange?: (result: PracticeResult) => void;
+    /** 多小问题目：保存逐问草稿，整题结果由服务端汇总 */
+    onSubResultChange?: (draft: SubQuestionResultDraft[]) => void;
     /** 录入模式下删除某次已录入的结果 */
     onDeleteAttempt?: (attemptId: string) => void;
     /** 单题重新生成完成后回调 */
@@ -39,8 +48,8 @@ interface ExamQuestionCardProps {
     previewFigureAlign?: FigureAlign | null;
     /** 单题保存配图显示与打印比例、位置 */
     onSaveFigureScale?: (questionId: string, figureScale: number, figureAlign: FigureAlign) => Promise<void>;
-    /** 单题切换配图来源（原图 / AI 重绘） */
-    onSaveFigureSource?: (questionId: string, source: 'svg' | 'image') => Promise<void>;
+    /** 单题切换配图来源（原图 / AI 重绘 / 上传配图） */
+    onSaveFigureSource?: (questionId: string, source: FigureSource) => Promise<void>;
     /** 单题保存分值；null 表示清空该题分值 */
     onSaveScore?: (questionId: string, score: number | null) => Promise<void>;
 }
@@ -52,6 +61,7 @@ export function ExamQuestionCard({
     displayNumber,
     editingResult,
     onResultChange,
+    onSubResultChange,
     onDeleteAttempt,
     onRegenerated,
     previewFigureScale,
@@ -124,6 +134,22 @@ export function ExamQuestionCard({
                     </div>
                 )}
 
+                {(question.answerCrops?.length ?? 0) > 0 && (
+                    <div className="space-y-1">
+                        <p className="text-xs font-medium text-muted-foreground">{t.exam.answerUpload.answerImage}</p>
+                        <div className="flex flex-wrap gap-2">
+                            {question.answerCrops!.map((crop) => (
+                                <img
+                                    key={crop.id}
+                                    src={crop.image}
+                                    alt={t.exam.answerUpload.answerImage}
+                                    className="max-h-40 max-w-full rounded border object-contain"
+                                />
+                            ))}
+                        </div>
+                    </div>
+                )}
+
                 {question.status === "pending" && (
                     <p className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -135,7 +161,7 @@ export function ExamQuestionCard({
                 )}
                 {question.status === "ready" && question.questionText && (
                     <>
-                        <MarkdownRenderer content={question.figureSvg || question.figureImage
+                        <MarkdownRenderer content={question.figureSvg || question.figureImage || question.figureUploadImage
                             ? stripFigureDescriptions(question.questionText)
                             : question.questionText} />
                         {onSaveFigureScale ? (
@@ -143,6 +169,7 @@ export function ExamQuestionCard({
                                 key={`${question.id}-${question.figureScale ?? 100}-${question.figureAlign ?? "center"}-${question.figureSource ?? "svg"}`}
                                 svg={question.figureSvg}
                                 image={question.figureImage}
+                                uploadImage={question.figureUploadImage}
                                 source={question.figureSource}
                                 scale={question.figureScale}
                                 align={question.figureAlign}
@@ -157,6 +184,7 @@ export function ExamQuestionCard({
                             <QuestionFigure
                                 svg={question.figureSvg}
                                 image={question.figureImage}
+                                uploadImage={question.figureUploadImage}
                                 source={question.figureSource}
                                 scale={previewFigureScale ?? question.figureScale}
                                 align={previewFigureAlign ?? question.figureAlign}
@@ -183,8 +211,25 @@ export function ExamQuestionCard({
                     <ExamQuestionRegenerate paperId={paperId} paperMode={paperMode} question={question} onDone={onRegenerated} />
                 )}
 
-                {isEditing && question.status === "ready" && question.errorItemId && onResultChange && (
-                    <PracticeResultPicker value={editingResult} onChange={onResultChange} size="sm" />
+                {isEditing && question.status === "ready" && question.errorItemId && (
+                    (question.subQuestions?.length ?? 0) > 0 ? (
+                        <SubQuestionResultEditor
+                            questions={question.subQuestions ?? []}
+                            value={editingResult?.subResults ?? createSubQuestionResultDraft(question.subQuestions ?? [])}
+                            onChange={onSubResultChange ?? (() => undefined)}
+                            showScore={question.score !== null && question.score !== undefined}
+                            onGradeSub={paperMode === "original" ? async (subQuestionIndex, userAnswer) => {
+                                const graded = await apiClient.post<{ correct: boolean; reason: string }>("/api/practice/grade", {
+                                    errorItemId: question.errorItemId,
+                                    subQuestionIndex,
+                                    userAnswer,
+                                }, { timeout: EXAM_SUB_GRADE_TIMEOUT, recoverable: true });
+                                return graded;
+                            } : undefined}
+                        />
+                    ) : (
+                        onResultChange && <PracticeResultPicker value={editingResult?.result ?? null} onChange={onResultChange} size="sm" />
+                    )
                 )}
             </CardContent>
         </Card>

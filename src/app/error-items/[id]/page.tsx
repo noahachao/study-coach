@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, FileQuestion, RefreshCw, Trash2 } from "lucide-react";
@@ -10,11 +10,14 @@ import { ImageViewer } from "@/components/error-detail/image-viewer";
 import { MarkdownFieldCard } from "@/components/error-detail/markdown-field-card";
 import { NotesCard } from "@/components/error-detail/notes-card";
 import { QuestionCard } from "@/components/error-detail/question-card";
+import { SubQuestionsCard } from "@/components/error-detail/sub-questions-card";
 import { ToggleImage } from "@/components/error-detail/toggle-image";
 import { WrongAnswerCard } from "@/components/error-detail/wrong-answer-card";
 import { FixLatexButton } from "@/components/fix-latex-button";
+import { GenerateAnalysisFigureButton } from "@/components/generate-analysis-figure-button";
 import { MasteryPanel } from "@/components/mastery-panel";
 import { MasteryStatusBadge } from "@/components/mastery-status-badge";
+import { QuestionFigure } from "@/components/question-figure";
 import { RegenerateAnswerButton } from "@/components/regenerate-answer-button";
 import { ShortIdBadge } from "@/components/short-id-badge";
 import { SvgAnimationExplainer } from "@/components/svg-animation-explainer";
@@ -50,11 +53,15 @@ export default function ErrorDetailPage() {
     // 复习状态由举一反三记录和掌握概率决定，随掌握面板的数据更新
     const [masteryStatus, setMasteryStatus] = useState<MasteryStatus | null>(null);
     const [savingDifficulty, setSavingDifficulty] = useState(false);
+    // 保存冲突校验使用的最新读取版本；其他接口只返回局部字段时异步回读刷新
+    const updatedAtRef = useRef<string | undefined>(undefined);
+    const pendingUpdatedAt = useRef<Promise<void> | null>(null);
 
     const fetchItem = useCallback(async (id: string) => {
         try {
             const data = await apiClient.get<ErrorItemDetail>(`/api/error-items/${id}`);
             setItem(data);
+            updatedAtRef.current = data.updatedAt;
         } catch (error) {
             frontendLogger.error('[ErrorDetail]', 'Failed to fetch error item', { error });
             toast.error(t.common?.messages?.loadFailed || 'Failed to load item');
@@ -82,14 +89,34 @@ export default function ErrorDetailPage() {
     }, [params.id, fetchItem]);
 
     const updateItem = useCallback((fields: Partial<ErrorItemDetail>) => {
+        if (fields.updatedAt !== undefined) {
+            updatedAtRef.current = fields.updatedAt;
+        }
         setItem((current) => current && { ...current, ...fields });
-    }, []);
+        // 局部更新接口（上传配图、重生成答案等）不返回 updatedAt：回读最新版本，
+        // 避免随后保存时把本次修改误判为他人并发编辑。
+        if (fields.updatedAt === undefined && params.id) {
+            pendingUpdatedAt.current = apiClient.get<ErrorItemDetail>(`/api/error-items/${params.id as string}`)
+                .then((data) => {
+                    updatedAtRef.current = data.updatedAt;
+                    setItem((current) => current && { ...current, updatedAt: data.updatedAt });
+                })
+                .catch((error) => frontendLogger.warn('[ErrorDetail]', 'Failed to refresh update timestamp', { error }));
+        }
+    }, [params.id]);
 
-    // 保存字段并合并到页面状态，失败时抛出，由各卡片提示
+    // 保存字段并合并到页面状态，失败时抛出，由各卡片提示；带上读取时的 updatedAt 供并发编辑校验
     const saveFields = async (fields: Partial<ErrorItemDetail>) => {
         if (!item) return;
-        await apiClient.put(`/api/error-items/${item.id}`, fields);
-        updateItem(fields);
+        if (pendingUpdatedAt.current) {
+            await pendingUpdatedAt.current;
+            pendingUpdatedAt.current = null;
+        }
+        const updated = await apiClient.put<Pick<ErrorItemDetail, "updatedAt">>(`/api/error-items/${item.id}`, {
+            ...fields,
+            ...(updatedAtRef.current ? { expectedUpdatedAt: updatedAtRef.current } : {}),
+        });
+        updateItem({ ...fields, ...(updated.updatedAt ? { updatedAt: updated.updatedAt } : {}) });
     };
 
     const reload = async () => {
@@ -167,50 +194,60 @@ export default function ErrorDetailPage() {
                     </div>
                 </div>
 
-                <QuestionCard item={item} educationStage={educationStage} saveFields={saveFields} onUpdate={updateItem} reload={reload} onEnlarge={setViewerImageUrl} />
+                {/* 桌面双列：左侧题目与作答，右侧解析与错因，题目和解析同屏可见；移动端按自然阅读顺序堆叠 */}
+                <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+                    <div className="space-y-6">
+                        <QuestionCard item={item} educationStage={educationStage} saveFields={saveFields} onUpdate={updateItem} reload={reload} onEnlarge={setViewerImageUrl} />
+                        <SubQuestionsCard item={item} saveFields={saveFields} />
 
-                <MasteryPanel errorItemId={item.id} onMasteryStatusChange={setMasteryStatus} />
+                        <MarkdownFieldCard
+                            title={t.detail.correctAnswer}
+                            value={item.answerText}
+                            onSave={(answerText) => saveFields({ answerText })}
+                            logLabel="answer"
+                            rows={5}
+                            placeholder="Enter answer..."
+                            cardClassName="border-primary/20"
+                            titleClassName="text-primary"
+                            contentClassName="font-semibold"
+                            headerActions={<RegenerateAnswerButton errorItemId={item.id} onDone={(updated) => updateItem({ answerText: updated.answerText ?? "", analysis: updated.analysis ?? "" })} onReload={reload} />}
+                        >
+                            {item.referenceImageUrl && (
+                                <div className="pt-3">
+                                    <ToggleImage src={item.referenceImageUrl} alt={t.detail.referenceImageAlt} showLabel={t.detail.viewImage} hideLabel={t.detail.hideImage} visible={showReferenceImage} onVisibleChange={setShowReferenceImage} onEnlarge={setViewerImageUrl} />
+                                </div>
+                            )}
+                        </MarkdownFieldCard>
+                        <WrongAnswerCard item={item} saveFields={saveFields} onEnlarge={setViewerImageUrl} />
+                    </div>
 
-                <div className="grid gap-6 lg:grid-cols-2">
-                    <MarkdownFieldCard
-                        title={t.detail.correctAnswer}
-                        value={item.answerText}
-                        onSave={(answerText) => saveFields({ answerText })}
-                        logLabel="answer"
-                        rows={5}
-                        placeholder="Enter answer..."
-                        cardClassName="border-primary/20"
-                        titleClassName="text-primary"
-                        contentClassName="font-semibold"
-                        headerActions={<RegenerateAnswerButton errorItemId={item.id} onDone={(updated) => updateItem({ answerText: updated.answerText ?? "", analysis: updated.analysis ?? "" })} onReload={reload} />}
-                    >
-                        {item.referenceImageUrl && (
-                            <div className="pt-3">
-                                <ToggleImage src={item.referenceImageUrl} alt={t.detail.referenceImageAlt} showLabel={t.detail.viewImage} hideLabel={t.detail.hideImage} visible={showReferenceImage} onVisibleChange={setShowReferenceImage} onEnlarge={setViewerImageUrl} />
-                            </div>
-                        )}
-                    </MarkdownFieldCard>
-                    <WrongAnswerCard item={item} saveFields={saveFields} onEnlarge={setViewerImageUrl} />
-                </div>
-
-                <div className="grid gap-6 lg:grid-cols-2">
-                    <MarkdownFieldCard
-                        title={t.detail.analysis}
-                        value={item.analysis}
-                        onSave={(analysis) => saveFields({ analysis })}
-                        logLabel="analysis"
-                        rows={12}
-                        placeholder="Enter analysis..."
-                    />
-                    <MarkdownFieldCard
-                        title={t.detail?.mistakeAnalysis || "Mistake Analysis"}
-                        value={item.mistakeAnalysis}
-                        onSave={(mistakeAnalysis) => saveFields({ mistakeAnalysis })}
-                        logLabel="mistake analysis"
-                        rows={8}
-                        editorLabel={t.editor?.mistakeAnalysis || "Mistake Cause Analysis"}
-                        emptyText={t.detail?.noMistakeAnalysis || "No mistake analysis yet."}
-                    />
+                    <div className="space-y-6">
+                        <MarkdownFieldCard
+                            title={t.detail.analysis}
+                            value={item.analysis}
+                            onSave={(analysis) => saveFields({ analysis })}
+                            logLabel="analysis"
+                            rows={12}
+                            placeholder="Enter analysis..."
+                            headerActions={<GenerateAnalysisFigureButton errorItemId={item.id} onDone={(analysisFigureSvg) => updateItem({ analysisFigureSvg })} onReload={reload} />}
+                        >
+                            {item.analysisFigureSvg && (
+                                <div className="pt-3">
+                                    <QuestionFigure svg={item.analysisFigureSvg} />
+                                </div>
+                            )}
+                        </MarkdownFieldCard>
+                        <MarkdownFieldCard
+                            title={t.detail?.mistakeAnalysis || "Mistake Analysis"}
+                            value={item.mistakeAnalysis}
+                            onSave={(mistakeAnalysis) => saveFields({ mistakeAnalysis })}
+                            logLabel="mistake analysis"
+                            rows={8}
+                            editorLabel={t.editor?.mistakeAnalysis || "Mistake Cause Analysis"}
+                            emptyText={t.detail?.noMistakeAnalysis || "No mistake analysis yet."}
+                        />
+                        <MasteryPanel errorItemId={item.id} subQuestions={item.subQuestions} onMasteryStatusChange={setMasteryStatus} />
+                    </div>
                 </div>
 
                 <div className="space-y-6">
