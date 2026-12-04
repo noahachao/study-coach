@@ -2,6 +2,7 @@
  * 识别导入任务的前端接口封装
  */
 import { apiClient } from "@/lib/api-client";
+import { newClientRequestId } from "@/lib/client-request-id";
 import type {
     ClientTimingKey, ImportImageInfo, ImportTaskDetail, ImportTaskListResponse, ImportTaskSummary,
 } from "@/lib/import/import-task-types";
@@ -13,12 +14,7 @@ export function notifyImportTasksChanged(): void {
     if (typeof window !== "undefined") window.dispatchEvent(new Event(IMPORT_TASKS_CHANGED_EVENT));
 }
 
-/** 上传请求的幂等键：网络中断后用同一编号重新提交，不会创建第二个任务 */
-export function newClientRequestId(): string {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+export { newClientRequestId };
 
 export interface CreateImportTaskInput {
     imageBase64: string;

@@ -11,7 +11,7 @@ import type { NotebookStage, NotebookSubject } from "@/lib/notebook-scope";
 import type { ParsedQuestion } from "@/lib/ai";
 import type { DifficultyLevel } from "@/lib/ai/types";
 import { bankQuestionGradeSemester, composeBankQuestionText } from "@/lib/question-bank/import";
-import { gradeFromGradeSemester } from "@/lib/question-bank/grade";
+import { gradeLadder } from "@/lib/question-bank/grade-ladder";
 
 /** 错题最近练习过的题目数上限：选题时排除这些题干 */
 const EXCLUDE_RECENT_PRACTICES = 20;
@@ -130,16 +130,8 @@ export async function selectBankQuestion(input: BankSelectionInput): Promise<Ban
         },
     });
     const preferredStars = DIFFICULTY_STARS[input.difficulty] ?? DIFFICULTY_STARS.medium;
-    const targetGrade = gradeFromGradeSemester(input.errorItem.gradeSemester);
-    const gradeLadder: (number[] | undefined)[] = targetGrade
-        ? [
-            [targetGrade],
-            [targetGrade - 1, targetGrade, targetGrade + 1].filter((grade) => grade >= 1 && grade <= 12),
-            undefined,
-        ]
-        : [undefined];
     let chosen: Awaited<ReturnType<typeof fetchCandidates>>[number] | null = null;
-    for (const grades of gradeLadder) {
+    for (const grades of gradeLadder(input.errorItem.gradeSemester)) {
         const candidates = await fetchCandidates(grades);
         const usable = candidates.filter((question) => !excluded.has(question.text.trim()));
         if (usable.length === 0) continue;

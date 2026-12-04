@@ -1,38 +1,22 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAppTimeZone } from "@/lib/config/store";
 import { getDictationPlan } from "@/lib/dictation/dictation-schedule";
-import type { DictationLang, DictationItemType, DictationResult, DictationSource } from "@/lib/dictation/types";
+import type {
+    DictationCreateResult,
+    DictationItem,
+    DictationItemDraft,
+    DictationItemType,
+    DictationLang,
+    DictationResult,
+    DictationSource,
+    DictationSummary,
+} from "@/lib/dictation/types";
 
-export interface DictationItemDraft {
-    lang: DictationLang;
-    itemType: DictationItemType;
-    text: string;
-    pinyin?: string | null;
-    meaning?: string | null;
-    note?: string | null;
-    source?: DictationSource;
-    wrongForm?: string | null;
-}
+const ITEM_INCLUDE = { records: { orderBy: { createdAt: "asc" } } } as const;
 
-export interface DictationItemView {
-    id: string;
-    lang: DictationLang;
-    itemType: DictationItemType;
-    text: string;
-    pinyin: string | null;
-    meaning: string | null;
-    note: string | null;
-    source: string;
-    lastWrongForm: string | null;
-    errorCount: number;
-    createdAt: string;
-    records: { result: string; wrongForm: string | null; createdAt: string }[];
-    stage: number;
-    nextReviewAt: string | null;
-    dueToday: boolean;
-    graduated: boolean;
-}
+type ItemRecord = Prisma.DictationItemGetPayload<{ include: typeof ITEM_INCLUDE }>;
 
 export type DictationStatusFilter = "due" | "active" | "graduated" | "all";
 
@@ -43,23 +27,23 @@ export interface ListDictationOptions {
     timeZone?: string;
 }
 
-function toView(
-    item: {
-        id: string;
-        lang: string;
-        itemType: string;
-        text: string;
-        pinyin: string | null;
-        meaning: string | null;
-        note: string | null;
-        source: string;
-        lastWrongForm: string | null;
-        errorCount: number;
-        createdAt: Date;
-        records: { result: string; wrongForm: string | null; createdAt: Date }[];
-    },
-    timeZone: string,
-): DictationItemView {
+export interface UpdateDictationItemInput {
+    text?: string;
+    itemType?: DictationItemType;
+    pinyin?: string | null;
+    meaning?: string | null;
+    note?: string | null;
+    wrongForm?: string | null;
+}
+
+export interface RecordDictationInput {
+    userId: string;
+    itemId: string;
+    result: DictationResult;
+    wrongForm?: string | null;
+}
+
+function toView(item: ItemRecord, timeZone: string): DictationItem {
     const plan = getDictationPlan(item, timeZone);
     return {
         id: item.id,
@@ -69,11 +53,11 @@ function toView(
         pinyin: item.pinyin,
         meaning: item.meaning,
         note: item.note,
-        source: item.source,
+        source: item.source as DictationSource,
         lastWrongForm: item.lastWrongForm,
         errorCount: item.errorCount,
         createdAt: item.createdAt.toISOString(),
-        records: item.records.map((r) => ({ result: r.result, wrongForm: r.wrongForm, createdAt: r.createdAt.toISOString() })),
+        records: item.records.map((r) => ({ result: r.result as DictationResult, wrongForm: r.wrongForm, createdAt: r.createdAt.toISOString() })),
         stage: plan.stage,
         nextReviewAt: plan.nextReviewAt ? plan.nextReviewAt.toISOString() : null,
         dueToday: plan.dueToday,
@@ -81,12 +65,11 @@ function toView(
     };
 }
 
-/** 查询默写条目并按调度计划过滤排序：今日到期优先，其次按下次复习时间升序 */
-export async function listDictationItems(options: ListDictationOptions): Promise<DictationItemView[]> {
+export async function listDictationItems(options: ListDictationOptions): Promise<DictationItem[]> {
     const timeZone = options.timeZone ?? getAppTimeZone();
     const items = await prisma.dictationItem.findMany({
         where: { userId: options.userId, ...(options.lang ? { lang: options.lang } : {}) },
-        include: { records: { orderBy: { createdAt: "asc" } } },
+        include: ITEM_INCLUDE,
         orderBy: { createdAt: "desc" },
     });
 
@@ -107,15 +90,10 @@ export async function listDictationItems(options: ListDictationOptions): Promise
     return views;
 }
 
-export interface DictationSummary {
-    chinese: { total: number; dueToday: number; graduated: number };
-    english: { total: number; dueToday: number; graduated: number };
-}
-
 export async function getDictationSummary(userId: string, timeZone?: string): Promise<DictationSummary> {
     const items = await prisma.dictationItem.findMany({
         where: { userId },
-        include: { records: { orderBy: { createdAt: "asc" } } },
+        include: ITEM_INCLUDE,
     });
     const tz = timeZone ?? getAppTimeZone();
 
@@ -133,15 +111,9 @@ export async function getDictationSummary(userId: string, timeZone?: string): Pr
     return summary;
 }
 
-export interface CreateDictationResult {
-    created: DictationItemView[];
-    skipped: number;
-}
-
-/** 批量创建默写条目：同一语言下未掌握的同文条目跳过；带 wrongForm 的条目补一条初始错误记录 */
-export async function createDictationItems(userId: string, drafts: DictationItemDraft[]): Promise<CreateDictationResult> {
+export async function createDictationItems(userId: string, drafts: DictationItemDraft[]): Promise<DictationCreateResult> {
     const timeZone = getAppTimeZone();
-    const created: DictationItemView[] = [];
+    const created: DictationItem[] = [];
     let skipped = 0;
 
     for (const draft of drafts) {
@@ -150,7 +122,7 @@ export async function createDictationItems(userId: string, drafts: DictationItem
 
         const existing = await prisma.dictationItem.findFirst({
             where: { userId, lang: draft.lang, text },
-            include: { records: { orderBy: { createdAt: "asc" } } },
+            include: ITEM_INCLUDE,
         });
         const existingPlan = existing ? getDictationPlan(existing, timeZone) : null;
         if (existing && existingPlan && !existingPlan.graduated) {
@@ -176,7 +148,7 @@ export async function createDictationItems(userId: string, drafts: DictationItem
                       }
                     : {}),
             },
-            include: { records: { orderBy: { createdAt: "asc" } } },
+            include: ITEM_INCLUDE,
         });
         created.push(toView(item, timeZone));
     }
@@ -184,15 +156,30 @@ export async function createDictationItems(userId: string, drafts: DictationItem
     return { created, skipped };
 }
 
-export interface RecordDictationInput {
-    userId: string;
-    itemId: string;
-    result: DictationResult;
-    wrongForm?: string | null;
+export async function updateDictationItem(userId: string, itemId: string, input: UpdateDictationItemInput): Promise<DictationItem | null> {
+    const existing = await prisma.dictationItem.findFirst({ where: { id: itemId, userId }, select: { id: true } });
+    if (!existing) return null;
+    const updated = await prisma.dictationItem.update({
+        where: { id: itemId },
+        include: ITEM_INCLUDE,
+        data: {
+            ...(input.text !== undefined ? { text: input.text } : {}),
+            ...(input.itemType !== undefined ? { itemType: input.itemType } : {}),
+            ...(input.pinyin !== undefined ? { pinyin: input.pinyin || null } : {}),
+            ...(input.meaning !== undefined ? { meaning: input.meaning || null } : {}),
+            ...(input.note !== undefined ? { note: input.note || null } : {}),
+            ...(input.wrongForm !== undefined ? { lastWrongForm: input.wrongForm || null } : {}),
+        },
+    });
+    return toView(updated, getAppTimeZone());
 }
 
-/** 记录一次听写/默写结果：插入历史记录，写错时更新展示用冗余字段 */
-export async function recordDictationResult(input: RecordDictationInput): Promise<DictationItemView | null> {
+export async function deleteDictationItem(userId: string, itemId: string): Promise<boolean> {
+    const deleted = await prisma.dictationItem.deleteMany({ where: { id: itemId, userId } });
+    return deleted.count > 0;
+}
+
+export async function recordDictationResult(input: RecordDictationInput): Promise<DictationItem | null> {
     const item = await prisma.dictationItem.findFirst({
         where: { id: input.itemId, userId: input.userId },
     });
@@ -211,7 +198,7 @@ export async function recordDictationResult(input: RecordDictationInput): Promis
 
     const refreshed = await prisma.dictationItem.findUniqueOrThrow({
         where: { id: item.id },
-        include: { records: { orderBy: { createdAt: "asc" } } },
+        include: ITEM_INCLUDE,
     });
     return toView(refreshed, getAppTimeZone());
 }

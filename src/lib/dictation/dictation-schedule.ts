@@ -1,6 +1,6 @@
 import { createEmptyCard, fsrs, generatorParameters, Rating, type Card } from "ts-fsrs";
 import { getDayRange } from "@/lib/date-time";
-import { isReviewDue, REVIEW_INTERVALS, type ReviewPlan } from "@/lib/review-schedule";
+import { isReviewDue, type ReviewPlan } from "@/lib/review-schedule";
 
 export interface DictationScheduleRecord {
     result: string;
@@ -20,7 +20,7 @@ export interface DictationPlan {
 }
 
 /** 连续答对达到该次数视为已掌握 */
-export const DICTATION_GRADUATED_STREAK: number = REVIEW_INTERVALS.length;
+export const DICTATION_GRADUATED_STREAK = 6;
 
 /**
  * FSRS 参数：关闭间隔抖动保持节奏可预期；提高目标记忆保持率以贴近小学字词

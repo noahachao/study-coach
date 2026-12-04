@@ -43,7 +43,7 @@ vi.mock('@/lib/ai-quota', () => ({
 vi.mock('@/lib/ai', () => ({
     getAIService: async () => ({ analyzeDictationImage: mocks.analyzeDictationImage }),
 }));
-vi.mock('@/lib/import/import-tasks', () => ({
+vi.mock('@/lib/task-runtime', () => ({
     register: mocks.register,
     scheduleWork: mocks.scheduleWork,
     bootId: mocks.bootId,
@@ -65,7 +65,7 @@ const remove = (id: string) =>
 const retry = (id: string) =>
     retryTask(new Request(`http://localhost/api/dictation/recognize-tasks/${id}/retry`, { method: 'POST' }), { params: Promise.resolve({ id }) });
 
-const draft = (text: string) => ({ text, itemType: 'word', confidence: 0.9, pinyin: null, meaning: null, wrongForm: null, errorNote: null });
+const draft = (text: string) => ({ text, itemType: 'word', confidence: 0.9 });
 const dataUrl = `data:image/jpeg;base64,${'A'.repeat(1024)}`;
 
 async function seedUser() {

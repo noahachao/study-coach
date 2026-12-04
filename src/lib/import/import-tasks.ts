@@ -16,7 +16,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import type { ImportTask, Prisma, User } from "@prisma/client";
 import { z } from "zod";
 import { ParsedQuestionSchema } from "@/lib/ai/schema";
@@ -32,6 +32,7 @@ import type {
     ImportTaskDetail, ImportTaskListResponse, ImportTaskMode, ImportTaskStatus, ImportTaskSummary, ImportTaskTimings,
 } from "@/lib/import/import-task-types";
 import { createLogger } from "@/lib/logger";
+import { bootId, isRunning, register, scheduleWork, simulateRestartForTest as restartTaskRuntimeForTest, waitForWorkForTest } from "@/lib/task-runtime";
 import { parsedQuestionToSavePayload } from "@/lib/question/parsed-question-payload";
 import { serializeWrite } from "@/lib/db-write-queue";
 import { prisma } from "@/lib/prisma";
@@ -52,41 +53,6 @@ const STALE_HEARTBEAT_MS = 90_000;
 const MAX_LISTED_SAVED = 20;
 /** 题目图片 data URL 的最大长度（约 11MB 图片） */
 const MAX_IMAGE_DATA_LENGTH = 15 * 1024 * 1024;
-
-// 本进程的启动编号：任务记录执行它的进程，进程不同即说明执行该任务的服务已重启
-const runtime = globalThis as typeof globalThis & {
-    __importTaskBootId?: string;
-    __importTaskRunning?: Map<string, Set<symbol>>;
-    __importTaskInflight?: Map<string, Promise<void>>;
-};
-/** 本进程的启动编号（测试中可更换以模拟重启） */
-export function bootId(): string {
-    return runtime.__importTaskBootId ??= randomUUID();
-}
-/**
- * 本进程正在执行的任务：每次执行（识别、保存）登记一个独立令牌，结束时只移除自己的令牌，
- * 抢占失败的并发请求不会移除获胜者的登记。
- */
-const running: Map<string, Set<symbol>> = runtime.__importTaskRunning ??= new Map();
-
-function isRunningHere(id: string): boolean {
-    return (running.get(id)?.size ?? 0) > 0;
-}
-
-/** 登记一次执行，返回释放函数（只释放本次登记，可重复调用） */
-export function register(id: string): () => void {
-    const token = Symbol(id);
-    const tokens = running.get(id) ?? new Set<symbol>();
-    tokens.add(token);
-    running.set(id, tokens);
-    return () => {
-        const current = running.get(id);
-        if (!current) return;
-        current.delete(token);
-        if (current.size === 0) running.delete(id);
-    };
-}
-const inflight: Map<string, Promise<void>> = runtime.__importTaskInflight ??= new Map();
 
 const imageInfoSchema = z.object({
     sourceType: z.string().max(100).optional(),
@@ -190,7 +156,7 @@ function toDetail(task: SummaryRow & { paperLevel: string | null; source?: strin
 }
 
 export function isInterrupted(task: { id: string; runnerId: string | null; heartbeatAt: Date | null; updatedAt: Date }, now: number): boolean {
-    if (task.runnerId === bootId()) return !isRunningHere(task.id);
+    if (task.runnerId === bootId()) return !isRunning(task.id);
     // 多实例部署时其他实例可能仍在执行，按心跳判断；单进程部署时启动编号不同即已重启
     if (process.env.VERCEL) return now - (task.heartbeatAt ?? task.updatedAt).getTime() > STALE_HEARTBEAT_MS;
     return true;
@@ -246,25 +212,6 @@ export function startHeartbeat(id: string, model: 'task' | 'batch' = 'task'): ()
  */
 function schedule(id: string, release: () => void, work: () => Promise<void>): void {
     scheduleWork(id, release, work);
-}
-
-/** 在后台执行一项工作（任务或批次分题）；inflight 以 id 记录，供测试等待 */
-export function scheduleWork(id: string, release: () => void, work: () => Promise<void>): void {
-    const run = () => {
-        const promise = work()
-            .catch((error: unknown) => logger.error({ taskId: id, error: getErrorMessage(error) }, 'Import task crashed'))
-            .finally(() => {
-                release();
-                inflight.delete(id);
-            });
-        inflight.set(id, promise);
-        return promise;
-    };
-    try {
-        after(run);
-    } catch {
-        void run();
-    }
 }
 
 export async function markFailed(id: string, fromStatus: ImportTaskStatus, error: string): Promise<void> {
@@ -820,17 +767,17 @@ export async function retryImportTask(user: User, id: string): Promise<NextRespo
 
 /** 仅供测试：等待后台执行结束 */
 export async function waitForImportTaskForTest(id: string): Promise<void> {
-    await inflight.get(id);
+    await waitForWorkForTest(id);
 }
 
 /** 仅供测试：模拟服务重启（清空本进程的执行登记并更换启动编号） */
 export function simulateRestartForTest(): void {
-    running.clear();
-    inflight.clear();
-    runtime.__importTaskBootId = randomUUID();
+    restartTaskRuntimeForTest();
 }
 
 /** 仅供测试 */
 export function currentBootIdForTest(): string {
     return bootId();
 }
+
+export { bootId, register, scheduleWork };

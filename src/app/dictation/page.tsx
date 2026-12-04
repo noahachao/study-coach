@@ -16,10 +16,9 @@ import { confirmDialog, toast } from "@/lib/feedback";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { browserSpeak } from "@/lib/dictation/browser-tts";
 import { DICTATION_GRADUATED_STREAK } from "@/lib/dictation/dictation-schedule";
-import type { DictationResult } from "@/lib/dictation/types";
+import type { DictationResult, DictationItem, DictationListResponse, DictationSummary } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
-import type { DictationItem, DictationListResponse, DictationSummary } from "@/types/api";
 
 type StatusFilter = "all" | "due" | "active" | "graduated";
 type LangFilter = "all" | "chinese" | "english";

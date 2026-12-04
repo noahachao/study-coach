@@ -10,10 +10,9 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { apiClient } from "@/lib/api-client";
-import type { DictationLang } from "@/lib/dictation/types";
+import type { DictationLang, DictationListResponse } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
-import type { DictationListResponse } from "@/types/api";
 
 type SheetKind = "practice" | "quiz";
 

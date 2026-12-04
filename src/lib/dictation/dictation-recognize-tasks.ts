@@ -1,57 +1,27 @@
 import "server-only";
 
-import { z } from "zod";
+import type { DictationImportTask } from "@prisma/client";
 import { getErrorMessage } from "@/lib/error-message";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { bootId, register, scheduleWork } from "@/lib/import/import-tasks";
+import { bootId, register, scheduleWork } from "@/lib/task-runtime";
 import { getAIService } from "@/lib/ai";
 import { consumeAiQuota, quotaRejectionCode } from "@/lib/ai-quota";
-import type { DictationDraft } from "@/lib/ai/dictation-parser";
-import type { DictationLang } from "@/lib/dictation/types";
+import { parseStoredDictationDrafts } from "@/lib/ai/dictation-parser";
+import type { DictationLang, DictationRecognizeTaskView } from "@/lib/dictation/types";
+import { isDictationRecognizeTaskStatus } from "@/lib/dictation/types";
 
 type QuotaUser = Parameters<typeof consumeAiQuota>[0];
 
 const logger = createLogger("dictation-recognize-tasks");
 
-export type DictationTaskStatus = "analyzing" | "review" | "failed";
-
-export interface DictationRecognizeTaskView {
-    id: string;
-    lang: DictationLang;
-    status: DictationTaskStatus;
-    attempts: number;
-    drafts: DictationDraft[];
-    error: string | null;
-    createdAt: string;
-    finishedAt: string | null;
-}
-
-const draftsSchema = z.array(
-    z.object({
-        text: z.string(),
-        pinyin: z.string().nullish(),
-        meaning: z.string().nullish(),
-        itemType: z.string(),
-        wrongForm: z.string().nullish(),
-        errorNote: z.string().nullish(),
-        confidence: z.number(),
-    }),
-);
-
-function parseDrafts(raw: string | null): DictationDraft[] {
-    if (!raw) return [];
-    const parsed = draftsSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? (parsed.data as DictationDraft[]) : [];
-}
-
-function toView(task: { id: string; lang: string; status: string; attempts: number; drafts: string | null; error: string | null; createdAt: Date; finishedAt: Date | null }): DictationRecognizeTaskView {
+function toView(task: DictationImportTask): DictationRecognizeTaskView {
     return {
         id: task.id,
         lang: task.lang as DictationLang,
-        status: (["analyzing", "review", "failed"] as const).includes(task.status as DictationTaskStatus) ? (task.status as DictationTaskStatus) : "failed",
+        status: isDictationRecognizeTaskStatus(task.status) ? task.status : "failed",
         attempts: task.attempts,
-        drafts: task.status === "review" ? parseDrafts(task.drafts) : [],
+        drafts: task.status === "review" ? parseStoredDictationDrafts(task.drafts) : [],
         error: task.error,
         createdAt: task.createdAt.toISOString(),
         finishedAt: task.finishedAt ? task.finishedAt.toISOString() : null,

@@ -34,7 +34,7 @@ vi.mock("@/lib/ai-quota", () => ({
     quotaRejectionCode: mocks.quotaRejectionCode,
 }));
 vi.mock("@/lib/ai", () => ({ getAIService: mocks.getAIService }));
-vi.mock("@/lib/import/import-tasks", () => ({
+vi.mock("@/lib/task-runtime", () => ({
     register: mocks.register,
     scheduleWork: mocks.scheduleWork,
     bootId: mocks.bootId,
@@ -43,6 +43,7 @@ vi.mock("@/lib/import/import-tasks", () => ({
 import {
     createDictationRecognizeTasks,
     deleteDictationRecognizeTask,
+    listDictationRecognizeTasks,
     reconcileInterruptedTasks,
     retryDictationRecognizeTask,
 } from "@/lib/dictation/dictation-recognize-tasks";
@@ -126,7 +127,7 @@ describe("executeTask(经 scheduleWork 回调)", () => {
             .mockResolvedValue(baseTask());
         mocks.prisma.dictationImportTask.create.mockImplementation(({ data }) => baseTask(data));
         mocks.prisma.dictationImportTask.update.mockResolvedValue(baseTask());
-        const drafts = [{ text: "美丽", itemType: "word", confidence: 0.9, pinyin: "měi lì", meaning: "", wrongForm: "", errorNote: "" }];
+        const drafts = [{ text: "美丽", itemType: "word", confidence: 0.9, pinyin: "měi lì", meaning: "", wrongForm: "", note: "" }];
         mocks.getAIService.mockResolvedValue({ analyzeDictationImage: vi.fn().mockResolvedValue(drafts) });
 
         await createDictationRecognizeTasks(quotaUser, [{ clientRequestId: "req-1", imageData: dataUrl, lang: "chinese" }]);
@@ -215,6 +216,36 @@ describe("retryDictationRecognizeTask", () => {
         expect(view?.status).toBe("review");
         expect(mocks.consumeAiQuota).not.toHaveBeenCalled();
         expect(mocks.scheduleWork).not.toHaveBeenCalled();
+    });
+});
+
+describe("listDictationRecognizeTasks", () => {
+    it("待确认任务的草稿带出识别备注", async () => {
+        mocks.prisma.dictationImportTask.findMany.mockResolvedValue([
+            baseTask({ status: "review", drafts: JSON.stringify([{ text: "美丽", itemType: "word", confidence: 0.9, note: "同音字混淆" }]) }),
+        ]);
+
+        const [view] = await listDictationRecognizeTasks("user-1");
+
+        expect(view.status).toBe("review");
+        expect(view.drafts).toEqual([{ text: "美丽", itemType: "word", confidence: 0.9, note: "同音字混淆" }]);
+    });
+
+    it("存量草稿里的 errorNote 仍按备注读出，坏条目跳过", async () => {
+        mocks.prisma.dictationImportTask.findMany.mockResolvedValue([
+            baseTask({
+                status: "review",
+                drafts: JSON.stringify([
+                    { text: "美丽", itemType: "word", confidence: 0.9, errorNote: "同音字混淆" },
+                    { text: "", itemType: "word", confidence: 0.9 },
+                    "junk",
+                ]),
+            }),
+        ]);
+
+        const [view] = await listDictationRecognizeTasks("user-1");
+
+        expect(view.drafts).toEqual([{ text: "美丽", itemType: "word", confidence: 0.9, note: "同音字混淆" }]);
     });
 });
 

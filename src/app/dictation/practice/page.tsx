@@ -12,10 +12,9 @@ import { apiClient } from "@/lib/api-client";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { toast } from "@/lib/feedback";
 import { browserSpeak, stopSpeaking } from "@/lib/dictation/browser-tts";
-import type { DictationLang } from "@/lib/dictation/types";
+import type { DictationLang, DictationListResponse } from "@/lib/dictation/types";
 import { useDictationTranslations } from "@/lib/hooks/use-dictation-translations";
 import { usePageTitle } from "@/lib/page-title";
-import type { DictationListResponse } from "@/types/api";
 
 interface PracticeEntry {
     id: string;

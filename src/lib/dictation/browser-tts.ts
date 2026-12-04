@@ -1,7 +1,7 @@
 "use client";
 
 import type { DictationLang } from "@/lib/dictation/types";
-import { findVoice, getSynth, unlockSpeech } from "@/lib/svg-narration/browser-speech";
+import { findVoice, getSynth, unlockSpeech } from "@/lib/browser-speech";
 
 const SPEAK_DELAY_MS = 120;
 
