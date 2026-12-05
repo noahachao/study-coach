@@ -71,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                     title={t.nav[item.key]}
                                 >
                                     <Icon className="h-4 w-4" />
-                                    <span className="hidden lg:inline">{t.nav[item.key]}</span>
+                                    <span className="hidden md:inline">{t.nav[item.key]}</span>
                                 </Link>
                             );
                         })}

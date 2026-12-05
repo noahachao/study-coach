@@ -36,6 +36,12 @@ describe('findVoice', () => {
         expect(findVoice([voice('ja-JP')], 'zh')).toBeUndefined();
         expect(findVoice([], 'en')).toBeUndefined();
     });
+
+    it('中文跳过粤语和繁体地区语音，没有其他选择时才兜底', () => {
+        const cantonese = voice('zh-HK');
+        expect(findVoice([cantonese, voice('zh-CN')], 'zh')?.lang).toBe('zh-CN');
+        expect(findVoice([cantonese], 'zh')?.lang).toBe('zh-HK');
+    });
 });
 
 describe('getSynth', () => {

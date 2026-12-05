@@ -263,19 +263,17 @@ export default function DictationPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                         <div className="flex w-20 flex-col items-stretch gap-4 md:w-24">
-                            {!item.graduated && (
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="justify-start text-emerald-600"
-                                    disabled={busy}
-                                    onClick={() => void onMarkResult(item, "correct")}
-                                    title={t.actions.markCorrect}
-                                >
-                                    {actionIcon("correct", Check)}
-                                    <span className="hidden md:inline">{t.actions.markCorrect}</span>
-                                </Button>
-                            )}
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start text-emerald-600"
+                                disabled={busy}
+                                onClick={() => void onMarkResult(item, "correct")}
+                                title={t.actions.markCorrect}
+                            >
+                                {actionIcon("correct", Check)}
+                                <span className="hidden md:inline">{t.actions.markCorrect}</span>
+                            </Button>
                             <Button
                                 variant="ghost"
                                 size="sm"

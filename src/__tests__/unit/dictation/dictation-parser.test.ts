@@ -13,7 +13,7 @@ describe("parseDictationResponse", () => {
     it("解析完整条目", () => {
         const text = response(`
 <item>
-${item({ text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "word", wrong_form: "美利", error_note: "同音字混淆", confidence: "0.9" })}
+${item({ mark_type: "circle", text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "word", wrong_form: "美利", error_note: "同音字混淆", confidence: "0.9" })}
 </item>
 `);
         const drafts = parseDictationResponse(text);
@@ -36,16 +36,16 @@ ${item({ text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "w
     });
 
     it("confidence 非法时回退为 1", () => {
-        const text = response(`<item>${item({ text: "默写", item_type: "char", confidence: "abc" })}</item>`);
+        const text = response(`<item>${item({ text: "默写", item_type: "char", confidence: "abc", mark_type: "circle" })}</item>`);
         expect(parseDictationResponse(text)[0].confidence).toBe(1);
     });
 
     it("item_type 非法时按长度推断", () => {
-        const text = response(`<item>${item({ text: "美丽", item_type: "nonsense", confidence: "0.8" })}</item>`);
+        const text = response(`<item>${item({ text: "美丽", item_type: "nonsense", confidence: "0.8", mark_type: "circle" })}</item>`);
         expect(parseDictationResponse(text)[0].itemType).toBe("word");
     });
 
-    it("mark_type=none 的未标记条目被过滤，旧协议无 mark_type 时保持兼容", () => {
+    it("未带 mark_type 的条目一律丢弃，只有写明标记类型的条目才录入", () => {
         const marked = response(`
 <item>${item({ text: "美丽", item_type: "word", confidence: "0.9", mark_type: "circle" })}</item>
 <item>${item({ text: "全部", item_type: "word", confidence: "0.9", mark_type: "none" })}</item>
@@ -54,7 +54,7 @@ ${item({ text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "w
         expect(parseDictationResponse(marked).map((draft) => draft.text)).toEqual(["美丽"]);
 
         const legacy = response(`<item>${item({ text: "美丽", item_type: "word", confidence: "0.9" })}</item>`);
-        expect(parseDictationResponse(legacy).map((draft) => draft.text)).toEqual(["美丽"]);
+        expect(parseDictationResponse(legacy)).toEqual([]);
     });
 
     it("任务记录里的草稿原样读出，兼容旧字段 errorNote，坏数据返回空数组", () => {
@@ -74,8 +74,8 @@ ${item({ text: "美丽", pinyin: "měi lì", meaning: "好看的", item_type: "w
     it("缺少 text 的条目被丢弃，重复条目去重", () => {
         const text = response(`
 <item>${item({ pinyin: "mò xiě", item_type: "word", confidence: "0.9" })}</item>
-<item>${item({ text: "默写", item_type: "char", confidence: "0.9" })}</item>
-<item>${item({ text: "默写", item_type: "char", confidence: "0.8" })}</item>
+<item>${item({ text: "默写", item_type: "char", confidence: "0.9", mark_type: "circle" })}</item>
+<item>${item({ text: "默写", item_type: "char", confidence: "0.8", mark_type: "cross" })}</item>
 `);
         const drafts = parseDictationResponse(text);
         expect(drafts).toHaveLength(1);

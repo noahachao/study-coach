@@ -186,8 +186,8 @@ export default function DictationPracticePage() {
                             <ArrowLeft className="h-4 w-4" />
                             {t.practice.prev}
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => void record(current, true)} disabled={submitting}>
-                            {t.practice.next}
+                        <Button variant="ghost" size="sm" onClick={() => setIndex((prev) => Math.min(entries.length, prev + 1))} disabled={submitting}>
+                            {t.practice.skip}
                             <ArrowRight className="h-4 w-4" />
                         </Button>
                     </div>

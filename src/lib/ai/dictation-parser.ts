@@ -80,9 +80,8 @@ function extractItemBlock(block: string): { draft: DictationDraft; markType: str
 export function parseDictationResponse(text: string): DictationDraft[] {
     const matches = text.match(/<item>([\s\S]*?)<\/item>/gi) ?? [];
     const parsed = matches.map(extractItemBlock).filter((entry): entry is { draft: DictationDraft; markType: string | null } => entry !== null);
-    const hasMarkProtocol = parsed.some(({ markType }) => markType !== null);
     const drafts = parsed
-        .filter(({ markType }) => !hasMarkProtocol || (markType !== null && markType !== "none" && markType !== ""))
+        .filter(({ markType }) => markType !== null && markType !== "none" && markType !== "")
         .map(({ draft }) => draft);
 
     const seen = new Set<string>();

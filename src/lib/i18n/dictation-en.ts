@@ -105,6 +105,7 @@ export const dictationEn: DictationTranslations = {
         play: "Speak",
         prev: "Prev",
         next: "Next",
+        skip: "Skip",
         showAnswer: "Show answer",
         correct: "Correct",
         wrong: "Wrong",

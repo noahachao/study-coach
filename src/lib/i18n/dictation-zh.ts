@@ -103,6 +103,7 @@ export const dictationZh = {
         play: "朗读",
         prev: "上一个",
         next: "下一个",
+        skip: "跳过",
         showAnswer: "看答案",
         correct: "写对了",
         wrong: "写错了",
