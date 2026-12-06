@@ -2,7 +2,7 @@ version: '3'
 
 services:
   wrong-notebook:
-    image: ghcr.io/margrop/wrong-notebook:latest
+    image: ghcr.io/margrop/wrong-notebook@sha256:1535f8966b1731c2400eee11a507a7c41eb421d02709a8401571d7e46f491174
     container_name: wrong-notebook
     restart: always
     ports:
