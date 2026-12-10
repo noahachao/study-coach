@@ -18,15 +18,18 @@ export function UserTable({ users, onViewDetail }: { users: AdminUserStats[]; on
 
     return (
         <div className="space-y-3">
-            {/* 桌面端表格 */}
-            <div className="hidden md:block border rounded-lg overflow-hidden">
-                <table className="w-full text-sm">
+            {/* 桌面端表格：平板竖屏保持卡片，宽屏表格可横向滚动，避免操作列被裁切 */}
+            <div className="hidden lg:block border rounded-lg overflow-x-auto" data-testid="admin-user-table">
+                <table className="w-full min-w-[960px] text-sm">
                     <thead className="bg-muted/50">
                         <tr>
                             <th className="text-left p-3 font-medium">{t.admin?.dashboard?.userName || "Username"}</th>
                             <th className="text-left p-3 font-medium">{t.admin?.dashboard?.email || "Email"}</th>
                             <th className="text-center p-3 font-medium">{t.admin?.dashboard?.notebooks || "Notebooks"}</th>
                             <th className="text-center p-3 font-medium">{t.admin?.dashboard?.errors || "Errors"}</th>
+                            <th className="text-center p-3 font-medium">{t.admin?.dashboard?.recent7Days || "Last 7 Days"}</th>
+                            <th className="text-center p-3 font-medium">{t.admin?.dashboard?.masteryRate || "Mastery Rate"}</th>
+                            <th className="text-center p-3 font-medium">{t.admin?.dashboard?.masteryNew || "To Review"}</th>
                             <th className="text-center p-3 font-medium">{t.admin?.dashboard?.practice || "Practice"}</th>
                             <th className="text-center p-3 font-medium">{t.admin?.dashboard?.status || "Status"}</th>
                             <th className="text-center p-3 font-medium">{t.admin?.dashboard?.registeredAt || "Registered At"}</th>
@@ -47,6 +50,9 @@ export function UserTable({ users, onViewDetail }: { users: AdminUserStats[]; on
                                 <td className="p-3 text-muted-foreground">{user.email}</td>
                                 <td className="p-3 text-center">{user.notebookCount}</td>
                                 <td className="p-3 text-center font-medium">{user.errorCount}</td>
+                                <td className="p-3 text-center text-orange-600 dark:text-orange-400">+{user.recentErrorCount}</td>
+                                <td className="p-3 text-center">{user.masteryRate}%</td>
+                                <td className="p-3 text-center text-red-500">{user.dueReviewCount}</td>
                                 <td className="p-3 text-center">{user.practiceCount}</td>
                                 <td className="p-3 text-center">
                                     <Badge variant={user.isActive ? "default" : "destructive"} className="text-xs">
@@ -72,8 +78,8 @@ export function UserTable({ users, onViewDetail }: { users: AdminUserStats[]; on
                 </table>
             </div>
 
-            {/* 移动端卡片 */}
-            <div className="md:hidden space-y-3">
+            {/* 移动端卡片（含 768~1023px 平板竖屏） */}
+            <div className="lg:hidden space-y-3" data-testid="admin-user-cards">
                 {users.map((user) => (
                     <Card key={user.id} className="border-0 shadow-sm">
                         <CardContent className="p-4">
@@ -114,6 +120,22 @@ export function UserTable({ users, onViewDetail }: { users: AdminUserStats[]; on
                                     <div>
                                         <div className="text-lg font-bold text-green-500">{user.practiceCount}</div>
                                         <div className="text-xs text-muted-foreground">{t.admin?.dashboard?.practice || "Practice"}</div>
+                                    </div>
+                                </div>
+                            )}
+                            {expandedId === user.id && (
+                                <div className="mt-2 grid grid-cols-3 gap-3 text-center">
+                                    <div>
+                                        <div className="text-lg font-bold text-orange-600 dark:text-orange-400">+{user.recentErrorCount}</div>
+                                        <div className="text-xs text-muted-foreground">{t.admin?.dashboard?.recent7Days || "Last 7 Days"}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-lg font-bold">{user.masteryRate}%</div>
+                                        <div className="text-xs text-muted-foreground">{t.admin?.dashboard?.masteryRate || "Mastery Rate"}</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-lg font-bold text-red-500">{user.dueReviewCount}</div>
+                                        <div className="text-xs text-muted-foreground">{t.admin?.dashboard?.masteryNew || "To Review"}</div>
                                     </div>
                                 </div>
                             )}

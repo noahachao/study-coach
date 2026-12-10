@@ -4,11 +4,18 @@ import { aiModelsBodySchema } from '@/lib/schemas/ai';
 import { DEFAULT_ANTHROPIC_BASE_URL } from '@/lib/ai/anthropic-provider';
 import { isVendorProvider, VENDOR_PRESETS } from '@/lib/ai/vendor-presets';
 import { resolveThinkingCapability } from '@/lib/ai/thinking-level';
+import type { ThinkingLevel } from '@/lib/ai/thinking-level';
 import type { AiProviderId } from '@/lib/config/types';
 import { createLogger } from '@/lib/logger';
 import { normalizeHttpBaseUrl } from '@/lib/utils';
+import { assertSafeExternalUrl } from '@/lib/outbound-url';
+import { readJsonResponse, readResponseTextLimited } from '@/lib/response-limit';
 
 const logger = createLogger('api:ai:models');
+
+/** 模型列表请求的超时与响应体上限，避免上游挂起或超大响应长期占用连接与内存 */
+const MODELS_REQUEST_TIMEOUT_MS = 15_000;
+export const MAX_MODELS_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 interface ModelInfo {
     id: string;
@@ -16,6 +23,8 @@ interface ModelInfo {
     owned_by?: string;
     /** 思考能力：模型列表反馈优先，缺省时按模型名推断 */
     thinking?: boolean;
+    /** 当前模型支持的可选思考等级 */
+    thinkingLevels?: ThinkingLevel[];
 }
 
 /** 模型列表条目附带的思考能力字段；各服务商格式不同，缺省时按模型名推断 */
@@ -23,6 +32,8 @@ interface RawOpenAIModel {
     id: string;
     owned_by?: string;
     thinking?: unknown;
+    thinkingLevels?: unknown;
+    supportedThinkingLevels?: unknown;
     supported_parameters?: unknown;
     capabilities?: {
         reasoning?: unknown;
@@ -33,6 +44,8 @@ interface RawOpenAIModel {
 interface RawGeminiModel {
     name: string;
     thinking?: unknown;
+    thinkingLevels?: unknown;
+    supportedThinkingLevels?: unknown;
 }
 
 interface RawAnthropicModel {
@@ -40,6 +53,7 @@ interface RawAnthropicModel {
     display_name?: string;
     capabilities?: {
         thinking?: unknown;
+        effort?: unknown;
     };
 }
 
@@ -56,23 +70,32 @@ async function fetchGeminiModels(apiKey: string, baseUrl: string): Promise<Model
 
     const response = await fetch(url, {
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(MODELS_REQUEST_TIMEOUT_MS),
+        redirect: 'error',
     });
 
     if (!response.ok) {
-        const errorText = await response.text();
+        const errorText = await readResponseTextLimited(response, MAX_MODELS_RESPONSE_BYTES);
         logger.error({ status: response.status, errorText }, 'Gemini models API error');
         throw new Error(`Gemini API error: ${response.status}`);
     }
 
-    const data = await response.json() as { models?: RawGeminiModel[] };
+    const data = await readJsonResponse(response, MAX_MODELS_RESPONSE_BYTES) as { models?: RawGeminiModel[] };
     return (data.models || [])
         .map((m) => {
             const id = extractModelName(m.name);
+            const capability = resolveThinkingCapability('gemini', id, {
+                id,
+                thinking: m.thinking,
+                thinkingLevels: m.thinkingLevels,
+                supportedThinkingLevels: m.supportedThinkingLevels,
+            });
             return {
                 id,
                 name: id,
                 owned_by: 'Google',
-                thinking: resolveThinkingCapability('gemini', id, { id, thinking: m.thinking }).supported,
+                thinking: capability.supported,
+                ...(capability.supported ? { thinkingLevels: [...capability.levels] } : {}),
             };
         });
 }
@@ -85,6 +108,8 @@ async function fetchOpenAIModels(provider: AiProviderId, apiKey: string, baseUrl
             'Authorization': `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(MODELS_REQUEST_TIMEOUT_MS),
+        redirect: 'error',
     });
 
     if (!response.ok) {
@@ -92,15 +117,19 @@ async function fetchOpenAIModels(provider: AiProviderId, apiKey: string, baseUrl
         throw new Error(`API error: ${response.status}`);
     }
 
-    const data = await response.json() as { data?: RawOpenAIModel[] };
+    const data = await readJsonResponse(response, MAX_MODELS_RESPONSE_BYTES) as { data?: RawOpenAIModel[] };
 
     return (data.data || [])
-        .map((model) => ({
-            id: model.id,
-            name: model.id,
-            owned_by: model.owned_by,
-            thinking: resolveThinkingCapability(provider, model.id, model).supported,
-        }));
+        .map((model) => {
+            const capability = resolveThinkingCapability(provider, model.id, model);
+            return {
+                id: model.id,
+                name: model.id,
+                owned_by: model.owned_by,
+                thinking: capability.supported,
+                ...(capability.supported ? { thinkingLevels: [...capability.levels] } : {}),
+            };
+        });
 }
 
 async function fetchAnthropicModels(apiKey: string, baseUrl: string): Promise<ModelInfo[]> {
@@ -109,6 +138,8 @@ async function fetchAnthropicModels(apiKey: string, baseUrl: string): Promise<Mo
             'x-api-key': apiKey,
             'anthropic-version': '2023-06-01',
         },
+        signal: AbortSignal.timeout(MODELS_REQUEST_TIMEOUT_MS),
+        redirect: 'error',
     });
 
     if (!response.ok) {
@@ -116,13 +147,17 @@ async function fetchAnthropicModels(apiKey: string, baseUrl: string): Promise<Mo
         throw new Error(`API error: ${response.status}`);
     }
 
-    const data = await response.json() as { data?: RawAnthropicModel[] };
-    return (data.data || []).map((model) => ({
-        id: model.id,
-        name: model.display_name || model.id,
-        owned_by: 'Anthropic',
-        thinking: resolveThinkingCapability('anthropic', model.id, { id: model.id, capabilities: model.capabilities }).supported,
-    }));
+    const data = await readJsonResponse(response, MAX_MODELS_RESPONSE_BYTES) as { data?: RawAnthropicModel[] };
+    return (data.data || []).map((model) => {
+        const capability = resolveThinkingCapability('anthropic', model.id, { id: model.id, capabilities: model.capabilities });
+        return {
+            id: model.id,
+            name: model.display_name || model.id,
+            owned_by: 'Anthropic',
+            thinking: capability.supported,
+            ...(capability.supported ? { thinkingLevels: [...capability.levels] } : {}),
+        };
+    });
 }
 
 /**
@@ -146,18 +181,22 @@ export const POST = withAdmin(async (req: Request) => {
             : isVendorProvider(provider) ? provider : 'openai';
 
         let models: ModelInfo[] = [];
-        // 管理员可填写自建或第三方兼容地址，这里只允许 http/https
-        const target = (fallback: string) => normalizeHttpBaseUrl(baseUrl || fallback);
+        // 管理员可填写自建或第三方兼容地址：允许本地 Ollama 的私有/回环地址，拦截云元数据链路本地地址
+        const target = async (fallback: string) => {
+            const url = normalizeHttpBaseUrl(baseUrl || fallback);
+            await assertSafeExternalUrl(url, { allowPrivateAddresses: true });
+            return url;
+        };
 
         if (provider === 'anthropic') {
-            models = await fetchAnthropicModels(apiKey, target(DEFAULT_ANTHROPIC_BASE_URL));
+            models = await fetchAnthropicModels(apiKey, await target(DEFAULT_ANTHROPIC_BASE_URL));
         } else if (isVendorProvider(provider)) {
-            models = await fetchOpenAIModels(modelProvider, apiKey, target(VENDOR_PRESETS[provider].baseUrl));
+            models = await fetchOpenAIModels(modelProvider, apiKey, await target(VENDOR_PRESETS[provider].baseUrl));
         } else if (provider === 'gemini') {
-            models = await fetchGeminiModels(apiKey, target('https://generativelanguage.googleapis.com'));
+            models = await fetchGeminiModels(apiKey, await target('https://generativelanguage.googleapis.com'));
         } else {
             // OpenAI-compatible
-            models = await fetchOpenAIModels(modelProvider, apiKey, target('https://api.openai.com/v1'));
+            models = await fetchOpenAIModels(modelProvider, apiKey, await target('https://api.openai.com/v1'));
         }
 
         return NextResponse.json({ models });

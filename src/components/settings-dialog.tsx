@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { AlertTriangle, BarChart3, Bot, Info, Languages, Loader2, MessageSquareText, Settings, Shield, User, Wand2 } from "lucide-react";
+import { AlertTriangle, BarChart3, Bot, DatabaseBackup, Info, Languages, Loader2, MessageSquareText, Settings, Shield, User, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -17,6 +17,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UserManagement } from "@/components/admin/user-management";
 import { AboutSettings } from "@/components/settings/about-settings";
+import { AccountLogoutSetting } from "@/components/settings/account-logout-setting";
 import { AccountSettings } from "@/components/settings/account-settings";
 import { AiProviderSettings } from "@/components/settings/ai-provider-settings";
 import { CnmTagImportSettings } from "@/components/settings/cnm-tag-import-settings";
@@ -34,6 +35,7 @@ import { TtsSettings } from "@/components/settings/tts-settings";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useQuestionNumbering } from "@/contexts/QuestionNumberingContext";
 import { useTimeZone } from "@/contexts/TimeZoneContext";
+import { useAccountCapabilities } from "@/lib/hooks/use-account-capabilities";
 import { apiClient } from "@/lib/api-client";
 import { validateAiConfig } from "@/lib/ai-config-validation";
 import { DEFAULT_TIME_ZONE } from "@/lib/date-time";
@@ -52,7 +54,7 @@ interface SettingsTabProps {
 
 function SettingsTab({ value, icon, label }: SettingsTabProps) {
     return (
-        <TabsTrigger value={value} className="shrink-0 gap-1 px-2 text-xs sm:gap-2 sm:px-3 sm:text-sm">
+        <TabsTrigger value={value} className="shrink-0 gap-1 px-2 text-xs lg:gap-2 lg:px-3 lg:text-sm">
             {icon}
             <span className="whitespace-nowrap">{label}</span>
         </TabsTrigger>
@@ -63,7 +65,10 @@ export function SettingsDialog() {
     const { setTimeZone } = useTimeZone();
     const { setNumbering } = useQuestionNumbering();
     const { data: session } = useSession();
+    const { capabilities } = useAccountCapabilities();
     const isAdmin = session?.user?.role === 'admin';
+    const showAiSettings = isAdmin && !capabilities.hideAiSettings;
+    const showSelfDelete = !capabilities.hideSelfDelete;
     const userId = session?.user?.id ?? '';
     const userEmail = session?.user?.email ?? '';
     const { t } = useLanguage();
@@ -132,7 +137,7 @@ export function SettingsDialog() {
                     <span className="sr-only">{t.settings?.title || "Settings"}</span>
                 </Button>
             </DialogTrigger>
-            <DialogContent ref={dialogContentRef} className="w-[calc(100vw-2rem)] sm:max-w-[900px] max-h-[85vh] overflow-y-auto">
+            <DialogContent ref={dialogContentRef} className="w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] lg:max-w-[900px] max-h-[85vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>{t.settings?.title || "Settings"}</DialogTitle>
                     <DialogDescription>
@@ -140,13 +145,16 @@ export function SettingsDialog() {
                     </DialogDescription>
                 </DialogHeader>
 
-                <Tabs defaultValue="general" className="w-full">
-                    <TabsList className="sticky top-0 z-10 flex h-auto w-full max-w-full justify-start gap-1 overflow-x-auto bg-card py-1 sm:justify-center">
+                <Tabs defaultValue="general" className="w-full min-w-0">
+                    <TabsList className="sticky top-0 z-10 flex h-auto w-full max-w-full justify-start gap-1 overflow-x-auto bg-card py-1 sm:flex-wrap sm:overflow-visible lg:justify-center">
                         <SettingsTab value="general" icon={<Languages className="h-4 w-4" />} label={t.settings?.tabs?.general || "General"} />
                         <SettingsTab value="account" icon={<User className="h-4 w-4" />} label={t.settings?.tabs?.account || "Account"} />
+                        <SettingsTab value="data" icon={<DatabaseBackup className="h-4 w-4" />} label={t.settings?.tabs?.data || "Data & Backup"} />
+                        {showAiSettings && (
+                            <SettingsTab value="ai" icon={<Bot className="h-4 w-4" />} label={t.settings?.tabs?.ai || "AI Provider"} />
+                        )}
                         {isAdmin && (
                             <>
-                                <SettingsTab value="ai" icon={<Bot className="h-4 w-4" />} label={t.settings?.tabs?.ai || "AI Provider"} />
                                 <SettingsTab value="prompts" icon={<MessageSquareText className="h-4 w-4" />} label={t.settings?.tabs?.prompts || "Prompts"} />
                                 <SettingsTab value="admin" icon={<Shield className="h-4 w-4" />} label={t.settings?.tabs?.admin || "User Management"} />
                             </>
@@ -165,17 +173,33 @@ export function SettingsDialog() {
                     <TabsContent value="account" className="space-y-4 py-4">
                         <AccountSettings />
                         <AiConsentSetting />
+                        <AccountLogoutSetting />
                     </TabsContent>
 
-                    <TabsContent value="ai" className="space-y-4 py-4">
-                        <AiProviderSettings config={config} setConfig={setConfig} loading={loading} saving={saving} onSave={() => handleSaveSettings("ai")} />
-                        {!loading && <TtsSettings config={config} setConfig={setConfig} saving={saving} onSave={() => handleSaveSettings("tts")} />}
-                    </TabsContent>
+                    {showAiSettings && (
+                        <TabsContent value="ai" className="space-y-4 py-4">
+                            <AiProviderSettings config={config} setConfig={setConfig} loading={loading} saving={saving} onSave={() => handleSaveSettings("ai")} />
+                            {!loading && <TtsSettings config={config} setConfig={setConfig} saving={saving} onSave={() => handleSaveSettings("tts")} />}
+                        </TabsContent>
+                    )}
 
                     <TabsContent value="prompts" className="space-y-4 py-4">
                         <PromptSettings
                             config={config}
                             onUpdate={(type, value) => setConfig(prev => ({ ...prev, prompts: { ...prev.prompts, [type]: value } }))}
+                            onUpdateTeachingRule={(ruleId, language, value) => setConfig(prev => ({
+                                ...prev,
+                                prompts: {
+                                    ...prev.prompts,
+                                    teachingRules: {
+                                        ...prev.prompts?.teachingRules,
+                                        [ruleId]: {
+                                            ...prev.prompts?.teachingRules?.[ruleId],
+                                            [language]: value,
+                                        },
+                                    },
+                                },
+                            }))}
                         />
                         {saveButton(t.settings?.prompts?.save || "Save Prompt Settings", "prompts")}
                     </TabsContent>
@@ -213,11 +237,14 @@ export function SettingsDialog() {
                         </TabsContent>
                     )}
 
+                    <TabsContent value="data" className="space-y-4 py-4">
+                        <DataBackupSettings isAdmin={isAdmin} userId={userId} userEmail={userEmail} />
+                    </TabsContent>
+
                     <TabsContent value="danger" className="space-y-4 py-4">
                         <div className="space-y-3">
-                            <DataBackupSettings isAdmin={isAdmin} userId={userId} userEmail={userEmail} />
                             <DangerZoneSettings isAdmin={isAdmin} />
-                            <DeleteAccountSettings isAdmin={isAdmin} />
+                            {showSelfDelete && <DeleteAccountSettings isAdmin={isAdmin} email={userEmail} />}
                         </div>
                     </TabsContent>
 

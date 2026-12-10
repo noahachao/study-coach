@@ -22,15 +22,18 @@ import { canWriteNotebook, getNotebookRole } from "@/lib/notebook-access";
 import { scheduleMasteryEvaluation } from "@/lib/mastery";
 import type { QuestionSaveOrigin } from "@/lib/question/question-save-hooks";
 import { QUESTION_SAVE_HOOKS } from "@/lib/question/question-save-hooks";
+import { persistImageValue, persistOptionalImageValue } from "@/lib/media/persist";
 import { getErrorMessage } from "@/lib/error-message";
 import { normalizeQuestionType } from "@/lib/question/question-type";
 import { findDuplicateQuestion, recordDuplicateQuestion, runQuestionImportTransaction } from "@/lib/question/question-deduplication";
+import { questionTextFingerprint } from "@/lib/question/question-fingerprint";
 import { MAX_FIGURE_SVG_LENGTH, sanitizeFigureSvg } from "@/lib/figure-svg";
 import { MAX_FIGURE_IMAGE_LENGTH, sanitizeFigureImage } from "@/lib/figure-image";
 import { getDefaultPaperLevelGroupId, ensureDefaultPaperGroups } from "@/lib/paper-level";
 import { MAX_PAPER_LEVEL_LENGTH } from "@/lib/constants/paper-level";
 import { DEFAULT_FIGURE_ALIGN, DEFAULT_FIGURE_SCALE, FIGURE_ALIGNS, MAX_FIGURE_SCALE, MIN_FIGURE_SCALE } from "@/lib/figure-scale";
 import { MAX_SUB_QUESTIONS, SubQuestionSchema, parseSubQuestions, serializeSubQuestions, splitSubQuestions, subQuestionTagNames } from "@/lib/question/sub-questions";
+import { MAX_GEOGEBRA_COMMANDS_LENGTH, MAX_ORIGINAL_IMAGE_URL_LENGTH, isValidOriginalImageUrl } from "@/lib/question/input-limits";
 
 const logger = createLogger('question-save');
 
@@ -45,7 +48,10 @@ export const importSchema = z.object({
         (value) => typeof value === 'string' ? value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean) : value,
         z.array(z.string().trim().min(1).max(200)).max(100).optional(),
     ),
-    originalImageUrl: z.string().max(20 * 1024 * 1024).default(''),
+    originalImageUrl: z.string().trim().max(MAX_ORIGINAL_IMAGE_URL_LENGTH).default('').refine(
+        isValidOriginalImageUrl,
+        { message: 'originalImageUrl must be a bitmap data URI or a site-relative path' },
+    ),
     subjectId: z.string().nullish(),
     subjectName: z.string().max(100).nullish(),
     gradeSemester: z.string().max(100).nullish(),
@@ -61,7 +67,7 @@ export const importSchema = z.object({
     figureSource: z.enum(["svg", "image"]).optional(),
     figureScale: z.number().int().min(MIN_FIGURE_SCALE).max(MAX_FIGURE_SCALE).default(DEFAULT_FIGURE_SCALE),
     figureAlign: z.enum(FIGURE_ALIGNS).default(DEFAULT_FIGURE_ALIGN),
-    geogebraCommands: z.string().nullish(),
+    geogebraCommands: z.string().max(MAX_GEOGEBRA_COMMANDS_LENGTH).nullish(),
     // 宽松接受：无法识别的题型在保存时规范化为 null，不因此拒绝整题
     questionType: z.string().max(200).nullish(),
     source: z.string().trim().max(200).nullish(),
@@ -191,9 +197,23 @@ async function saveQuestionInner(user: User, body: ImportQuestionInput, options:
     setStage('save');
     if (!gradeResult.ok) return { ok: false, error: gradeResult.failure };
 
+    // 入库同时写入规范化指纹，后续判重按哈希/长度索引命中，不必全库拉取题干
+    const storedQuestionText = typeof options.extraErrorItemData?.questionText === 'string'
+        ? options.extraErrorItemData.questionText : questionText;
+    const storedOcrText = typeof options.extraErrorItemData?.ocrText === 'string'
+        ? options.extraErrorItemData.ocrText : null;
+    const fingerprint = questionTextFingerprint(storedQuestionText, storedOcrText);
+
+    // 事务外完成图片持久化（存档压缩 + 可选 S3 上传），避免在 SQLite 写事务内执行网络 I/O
+    const persistedOriginalImageUrl = await persistImageValue(originalImageUrl);
+    const persistedFigureImage = await persistOptionalImageValue(figureImage);
+    const bodyForDuplicate = persistedOriginalImageUrl === originalImageUrl
+        ? body
+        : { ...body, originalImageUrl: persistedOriginalImageUrl };
+
     const write = async (tx: Prisma.TransactionClient) => {
         const duplicate = await findDuplicateQuestion(tx, user.id, body);
-        if (duplicate) return recordDuplicateQuestion(tx, user.id, duplicate, body);
+        if (duplicate) return recordDuplicateQuestion(tx, user.id, duplicate, bodyForDuplicate);
 
         // 事务内确保默认分组存在（并发安全），并解析默认卷别
         let resolvedPaperLevel: string | null = paperLevel || null;
@@ -242,7 +262,7 @@ async function saveQuestionInner(user: User, body: ImportQuestionInput, options:
                     seqNo: await allocateSeqNo(tx, user.id),
                     userId: user.id,
                     subjectId: subjectId || undefined,
-                    originalImageUrl,
+                    originalImageUrl: persistedOriginalImageUrl,
                     questionText,
                     answerText,
                     analysis,
@@ -254,7 +274,7 @@ async function saveQuestionInner(user: User, body: ImportQuestionInput, options:
                     difficultyStars: difficultyStars ?? null,
                     hasFigure,
                     figureSvg,
-                    figureImage,
+                    figureImage: persistedFigureImage,
                     figureSource: body.figureSource ?? "svg",
                     figureScale: body.figureScale,
                     figureAlign: body.figureAlign,
@@ -264,6 +284,8 @@ async function saveQuestionInner(user: User, body: ImportQuestionInput, options:
                     subQuestions,
                     masteryLevel: 0,
                     ...options.extraErrorItemData,
+                    normalizedHash: fingerprint?.normalizedHash ?? null,
+                    normalizedLength: fingerprint?.normalizedLength ?? null,
                     tags: {
                         connect: tagConnections,
                     },

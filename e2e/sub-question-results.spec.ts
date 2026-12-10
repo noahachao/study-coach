@@ -32,7 +32,7 @@ test('[E2E-M06] 试卷逐小问录入结果与得分汇总', async ({ page, scen
     await expect(card.getByText('第 2 小问', { exact: true })).toBeVisible();
     await card.getByRole('radio', { name: '做对', exact: true }).first().click();
     await card.getByRole('radio', { name: '做错', exact: true }).nth(1).click();
-    const scores = card.locator('input[id^="sub-score-"]');
+    const scores = card.getByLabel('得分', { exact: true });
     await expect(scores).toHaveCount(2);
     await scores.nth(0).fill('2');
     await scores.nth(1).fill('1');
@@ -71,6 +71,7 @@ test('[E2E-M07] 顺序复习逐小问标记结果', async ({ page, scenario }) =
 
     await page.goto('/review');
     await page.getByRole('button', { name: '按顺序复习', exact: true }).click();
+    await page.getByRole('button', { name: '开始复习', exact: true }).click();
     await page.getByRole('button', { name: '查看答案与解析', exact: true }).click();
     await expect(page.getByText('第 1 小问', { exact: true })).toBeVisible();
     await page.getByRole('radio', { name: '做对', exact: true }).first().click();

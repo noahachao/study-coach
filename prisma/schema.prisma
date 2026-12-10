@@ -34,6 +34,7 @@ model User {
   enableSvgAnimation Boolean @default(true) // 是否显示 SVG 动画讲解
   themePreference String @default("system") // 界面主题：system 跟随系统、light 浅色、dark 深色
   mobileNavFourth String @default("exams") // 手机底部第 4 个入口：exams 试卷 | review 复习
+  adminOwnNotebookEnabled Boolean @default(true) // 是否显示管理员本人视角的错题录入与管理导航
   aiDataConsentAt DateTime? // 同意将题目等数据发送给第三方 AI 服务商的时间；为空表示尚未同意，AI 功能不可用
   errorItemSeq Int @default(999) // 已分配的最大错题流水号，新错题取 +1（第一题为 1000）；删除错题不回收
 
@@ -60,7 +61,7 @@ model User {
 /// 全站共享的真题库：共享题库包或本地题库文件的结构化副本，独立于错题本，所有账号共用
 model QuestionBank {
   id            String   @id @default(cuid())
-  name          String   // 显示名，全站唯一（由应用层校验）
+  name          String   @unique // 显示名，全站唯一
   description   String?
   stage         String   // primary / junior_high / senior_high / university
   subjectKey    String?  // math / english / ...
@@ -101,6 +102,8 @@ model BankQuestion {
 
   @@index([bankId, stage, subjectKey])
   @@index([bankId, grade])
+  // 题库按导入顺序/时间分页读取
+  @@index([bankId, createdAt])
 }
 
 // 统一知识点标签表 (支持无限层级)
@@ -140,6 +143,9 @@ model KnowledgeTag {
   @@index([tagSet])
   // 按标签名精确/包含筛选错题时不必回表扫全表
   @@index([name])
+  // 系统标签按学科/体系筛选；用户自定义标签按账号清理与读取
+  @@index([subject, tagSet, isSystem])
+  @@index([userId])
 }
 
 model Subject {
@@ -233,6 +239,9 @@ model ErrorItem {
   
   // AI Analysis
   questionText     String? // Parsed question
+  // 规范化题干指纹（见 src/lib/question/question-fingerprint.ts）：判重按精确哈希命中，未命中时按长度粗筛
+  normalizedHash   String?
+  normalizedLength Int?
   answerText       String? // AI provided answer
   analysis         String? // AI analysis/explanation
   analysisFigureSvg String? // AI 为解析生成的配图（SVG，已净化）：辅助线、几何构造、函数图像等
@@ -288,11 +297,19 @@ model ErrorItem {
   
   // 列表、统计都按用户取错题并按时间排序；SQLite 不会自动给外键建索引
   @@index([userId, createdAt])
-  @@index([subjectId])
+  // 判重先按规范化哈希精确命中，未命中时按用户与题干长度粗筛
+  @@index([userId, normalizedHash])
+  @@index([userId, normalizedLength])
+  // 共享成员按错题本读取并按创建时间排序（不带 userId 条件）
+  @@index([subjectId, createdAt])
   // 常用筛选 + 按时间排序：覆盖 (userId, 筛选列, createdAt) 的查询，避免取到候选后临时排序
   @@index([userId, subjectId, createdAt])
   @@index([userId, paperLevel, createdAt])
   @@index([userId, questionType, createdAt])
+  // 试卷等级跨账号筛选、掌握度重评估队列与全站时间统计
+  @@index([paperLevel])
+  @@index([userId, masteryEvaluatedAt])
+  @@index([createdAt])
   @@unique([userId, seqNo])
 }
 
@@ -410,6 +427,8 @@ model ExamQuestion {
   errorItem     ErrorItem? @relation(fields: [errorItemId], references: [id], onDelete: SetNull)
   bankQuestionId String?  // 真题库来源题目 ID 快照；无外键，题库删除后试卷仍保留题目快照
   sourceShortId String     // 来源题目短 ID 快照，原题删除后仍保留
+  mode          String?    // 单题出题方式：original 原题直出 | generate 举一反三变式；为空时回退 paper.mode
+  difficulty    String?    // 单题变式难度：easy | medium | hard | harder；原题为 null，变式为空时回退 paper.difficulty
   status        String     @default("pending") // pending | ready | failed
   questionText  String?
   answerText    String?
@@ -434,6 +453,8 @@ model ExamQuestion {
   answerCrops   ExamAnswerCrop[]
 
   @@index([paperId, order])
+  // onDelete: SetNull 时 SQLite 不会自动建外键索引；删除错题需按 errorItemId 定位试卷题目
+  @@index([errorItemId])
 }
 
 /// 试卷作答照片：拍照批改上传的整页照片，按页保存并检测定位二维码锚点
@@ -485,6 +506,8 @@ model AiUsage {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+  // 全站按时间统计/清理 AI 用量
+  @@index([createdAt])
 }
 
 /// 每个用户按应用时区记录当天已预占的 AI 次数，供额度检查原子递增；属于运行统计，不进入备份
@@ -498,7 +521,6 @@ model AiDailyUsage {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, day])
-  @@index([userId, day])
 }
 
 // 每次 AI 补全的 token 用量（含后台自动的掌握概率评估）；一次用户操作可能对应多次补全

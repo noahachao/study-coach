@@ -7,6 +7,7 @@ import { consumeAiQuota } from "@/lib/ai-quota";
 import { getAppTimeZone } from "@/lib/config";
 import { formatDateTime } from "@/lib/date-time";
 import { PRACTICE_RESULTS, scheduleMasteryEvaluation } from "@/lib/mastery";
+import { getWritableErrorItemIds } from "@/lib/notebook-access";
 import {
     createExamPaperFromSources,
     generateExamPaper,
@@ -24,6 +25,7 @@ export interface CreateExamInput {
     tagNames?: string[];
     paperLevelIds?: string[];
     questionTypes?: string[];
+    itemSources?: string[];
     scope: ExamScope;
     count: number;
     pickRule?: ExamPickRule;
@@ -92,6 +94,7 @@ export async function createExam(user: User, input: CreateExamInput): Promise<Cr
         tagNames: input.tagNames,
         paperLevelIds: input.paperLevelIds,
         questionTypes: input.questionTypes,
+        itemSources: input.itemSources,
         scope: input.scope,
         count: idEntries.length > 0 ? idEntries.length : parallel ? input.count * 2 : input.count,
         pickRule: input.pickRule,
@@ -295,7 +298,9 @@ export async function recordExamResultsForUser(user: User, input: RecordExamResu
     const takenAt = parsed.data.takenAt ? new Date(parsed.data.takenAt) : new Date();
     try {
         const affected = await recordExamResults(parsed.data.paperId, user.id, takenAt, parsed.data.results);
-        scheduleMasteryEvaluation(affected);
+        // 只读或被移除成员录分时不得覆写共享错题本所有者的掌握度
+        const writableAffected = await getWritableErrorItemIds(user.id, affected);
+        if (writableAffected.length > 0) scheduleMasteryEvaluation(writableAffected);
         return { affectedCount: affected.length, affectedIds: affected };
     } catch (error) {
         if (error instanceof Error && error.message === 'EXAM_NOT_FOUND') {

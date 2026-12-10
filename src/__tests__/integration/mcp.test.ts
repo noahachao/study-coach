@@ -159,6 +159,39 @@ async function addErrorItem(questionText = '解方程 x+1=2') {
     return data.question.id;
 }
 
+/** 创建他人错题本并共享给 MCP 固定账号（user-1），返回其中的错题 */
+async function createSharedQuestion(role: 'read' | 'edit') {
+    const owner = await database.user.create({
+        data: { id: 'owner-2', email: 'owner2@example.com', password: 'test-only', name: 'Owner2', masteryThreshold: 50 },
+    });
+    const notebook = await database.subject.create({
+        data: {
+            id: 'shared-math',
+            name: '共享数学',
+            userId: owner.id,
+            subjectKey: 'math',
+            tagSet: 'default',
+            stage: 'junior_high',
+        },
+    });
+    const item = await database.errorItem.create({
+        data: {
+            id: 'shared-item',
+            shortId: 'abc123',
+            userId: owner.id,
+            subjectId: notebook.id,
+            originalImageUrl: 'data:image/png;base64,AA==',
+            questionText: '共享错题',
+            answerText: '42',
+            gradeSemester: '七年级上',
+        },
+    });
+    await database.notebookShare.create({
+        data: { subjectId: notebook.id, memberId: 'user-1', invitedById: owner.id, role, status: 'active' },
+    });
+    return item;
+}
+
 beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), 'wrong-notebook-mcp-test-'));
     const url = `file:${join(directory, 'test.db')}`;
@@ -187,6 +220,7 @@ beforeEach(async () => {
     resetBackgroundTasksForTest();
     vi.stubEnv('MCP_API_KEY', API_KEY);
     vi.stubEnv('MCP_USER_EMAIL', 'mcp@example.com');
+    vi.stubEnv('MCP_ALLOWED_EMAILS', '');
     await database.user.deleteMany();
     await database.user.create({
         data: { id: 'user-1', email: 'mcp@example.com', password: 'test-only', masteryThreshold: 50 },
@@ -222,17 +256,50 @@ describe('MCP 服务', () => {
         expect(response.status).toBe(503);
     });
 
+    it('MCP_USER_EMAIL 为邮箱时规范化大小写且不回退匹配其他用户的 name', async () => {
+        await database.user.create({
+            data: { id: 'user-2', email: 'other@example.com', name: 'MCP@EXAMPLE.COM', password: 'test-only' },
+        });
+        vi.stubEnv('MCP_USER_EMAIL', 'MCP@EXAMPLE.COM');
+
+        const init = await MCP_POST(mcpRequest(
+            { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+        ));
+        expect(init.status).toBe(200);
+
+        const notebooks = toolJson((await callTool('list_notebooks')).result!) as {
+            notebooks: { id: string; role: string }[];
+        };
+        expect(notebooks.notebooks).toContainEqual(expect.objectContaining({ id: 'math', role: 'owner' }));
+    });
+
+    it('MCP_USER_EMAIL 按用户名命中多个启用账号时拒绝认证', async () => {
+        await database.user.createMany({ data: [
+            { id: 'dup-1', email: 'dup1@example.com', name: 'DupName', password: 'test-only' },
+            { id: 'dup-2', email: 'dup2@example.com', name: 'DupName', password: 'test-only' },
+        ] });
+        vi.stubEnv('MCP_USER_EMAIL', 'DupName');
+
+        const response = await MCP_POST(mcpRequest(
+            { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+        ));
+
+        expect(response.status).toBe(401);
+        const body = await response.json() as { error: { message: string } };
+        expect(body.error.message).toContain('multiple active usernames');
+    });
+
     it('同一 IP 连续鉴权失败 20 次后返回 429 与 Retry-After', async () => {
         const ip = '203.0.113.20';
         mcpAuthFailureIpLimiter.reset(ip);
         mcpIpLimiter.reset(ip);
         const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } };
         for (let i = 0; i < 20; i++) {
-            const response = await MCP_POST(mcpRequest(body, { 'x-real-ip': ip, 'Authorization': 'Bearer wrong-key' }));
+            const response = await MCP_POST(mcpRequest(body, { 'x-forwarded-for': ip, 'Authorization': 'Bearer wrong-key' }));
             expect(response.status).toBe(401);
         }
         // 锁定后即使密钥正确也先按 IP 拒绝
-        const limited = await MCP_POST(mcpRequest(body, { 'x-real-ip': ip }));
+        const limited = await MCP_POST(mcpRequest(body, { 'x-forwarded-for': ip }));
         expect(limited.status).toBe(429);
         expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
         const payload = await limited.json() as { error: { code: number; message: string } };
@@ -249,7 +316,7 @@ describe('MCP 服务', () => {
         for (let i = 0; i < 120; i++) mcpIpLimiter.hit(ip);
         const limited = await MCP_POST(mcpRequest(
             { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
-            { 'x-real-ip': ip },
+            { 'x-forwarded-for': ip },
         ));
         expect(limited.status).toBe(429);
         expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
@@ -265,12 +332,12 @@ describe('MCP 服务', () => {
         mcpIpLimiter.reset(ip);
         const body = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } };
         for (let i = 0; i < 19; i++) {
-            await MCP_POST(mcpRequest(body, { 'x-real-ip': ip, 'Authorization': 'Bearer wrong-key' }));
+            await MCP_POST(mcpRequest(body, { 'x-forwarded-for': ip, 'Authorization': 'Bearer wrong-key' }));
         }
-        const ok = await MCP_POST(mcpRequest(body, { 'x-real-ip': ip }));
+        const ok = await MCP_POST(mcpRequest(body, { 'x-forwarded-for': ip }));
         expect(ok.status).toBe(200);
         // 若未清零，这次失败会把计数推到 20 并锁定
-        const lastFailure = await MCP_POST(mcpRequest(body, { 'x-real-ip': ip, 'Authorization': 'Bearer wrong-key' }));
+        const lastFailure = await MCP_POST(mcpRequest(body, { 'x-forwarded-for': ip, 'Authorization': 'Bearer wrong-key' }));
         expect(lastFailure.status).toBe(401);
         expect(mcpAuthFailureIpLimiter.retryAfter(ip)).toBe(0);
         mcpAuthFailureIpLimiter.reset(ip);
@@ -326,7 +393,58 @@ describe('MCP 服务', () => {
             'analyze_geogebra',
             'split_questions',
             'get_background_task',
+            'list_routable_accounts',
         ]));
+    });
+
+    it('MCP_ALLOWED_EMAILS 允许按 account 切换目标账号', async () => {
+        await database.user.create({
+            data: { id: 'child-1', email: 'child@example.com', name: '小明', password: 'test-only', masteryThreshold: 50 },
+        });
+        await database.subject.create({
+            data: { id: 'child-math', name: '数学', userId: 'child-1', subjectKey: 'math', tagSet: 'default', stage: 'junior_high' },
+        });
+        vi.stubEnv('MCP_ALLOWED_EMAILS', 'child@example.com');
+
+        const accounts = toolJson((await callTool('list_routable_accounts')).result!) as {
+            defaultAccount: { email: string };
+            routingEnabled: boolean;
+            accounts: { email: string }[];
+        };
+        expect(accounts.routingEnabled).toBe(true);
+        expect(accounts.defaultAccount.email).toBe('mcp@example.com');
+        expect(accounts.accounts.map((account) => account.email)).toEqual(
+            expect.arrayContaining(['mcp@example.com', 'child@example.com']),
+        );
+
+        const childNotebooks = toolJson((await callTool('list_notebooks', { account: 'child@example.com' })).result!) as {
+            notebooks: { id: string }[];
+        };
+        expect(childNotebooks.notebooks.map((notebook) => notebook.id)).toEqual(['child-math']);
+        const defaultNotebooks = toolJson((await callTool('list_notebooks')).result!) as { notebooks: { id: string }[] };
+        expect(defaultNotebooks.notebooks.map((notebook) => notebook.id)).toEqual(['math']);
+    });
+
+    it('未配置 MCP_ALLOWED_EMAILS 时指定其他账号返回工具错误', async () => {
+        await database.user.create({
+            data: { id: 'child-1', email: 'child@example.com', password: 'test-only' },
+        });
+
+        const response = await callTool('list_notebooks', { account: 'child@example.com' });
+        expect(response.result?.isError).toBe(true);
+        expect(response.result?.content[0].text).toContain('MCP_ALLOWED_EMAILS is not configured');
+    });
+
+    it('account 不在 MCP_ALLOWED_EMAILS 白名单时返回工具错误', async () => {
+        await database.user.createMany({ data: [
+            { id: 'child-1', email: 'child@example.com', password: 'test-only' },
+            { id: 'other-1', email: 'other@example.com', password: 'test-only' },
+        ] });
+        vi.stubEnv('MCP_ALLOWED_EMAILS', 'child@example.com');
+
+        const response = await callTool('list_notebooks', { account: 'other@example.com' });
+        expect(response.result?.isError).toBe(true);
+        expect(response.result?.content[0].text).toContain('not listed in MCP_ALLOWED_EMAILS');
     });
 
     it('list_notebooks 返回当前账号的错题本', async () => {
@@ -545,6 +663,124 @@ describe('MCP 服务', () => {
         const detailData = toolJson(detail.result!) as { question: { answerText: string; subject: { name: string } } };
         expect(detailData.question.answerText).toBe('4');
         expect(detailData.question.subject.name).toBe('数学');
+    });
+
+    it('共享错题本可读：list_notebooks 带角色，list_questions 与 get_question 一致', async () => {
+        await createSharedQuestion('read');
+
+        const notebooks = toolJson((await callTool('list_notebooks')).result!) as {
+            notebooks: { id: string; role: string }[];
+        };
+        expect(notebooks.notebooks).toContainEqual(expect.objectContaining({ id: 'math', role: 'owner' }));
+        expect(notebooks.notebooks).toContainEqual(expect.objectContaining({ id: 'shared-math', role: 'read' }));
+
+        const list = await callTool('list_questions', {});
+        const listData = toolJson(list.result!) as { items: { id: string; questionText: string }[] };
+        expect(listData.items).toContainEqual(expect.objectContaining({ id: 'shared-item', questionText: '共享错题' }));
+
+        const detail = await callTool('get_question', { id: 'abc123' });
+        const detailData = toolJson(detail.result!) as { question: { questionText: string; subject: { name: string } } };
+        expect(detailData.question.questionText).toBe('共享错题');
+        expect(detailData.question.subject.name).toBe('共享数学');
+    });
+
+    it('只读共享成员通过 MCP 写入被拒绝，可编辑成员可修改', async () => {
+        await createSharedQuestion('read');
+
+        const add = await callTool('add_question', { notebookId: 'shared-math', questionText: '只读成员新增' });
+        expect(add.result?.isError).toBe(true);
+        expect(add.result?.content[0].text).toContain('not writable');
+
+        const update = await callTool('update_questions_batch', { ids: ['abc123'], source: '只读修改' });
+        const updateData = toolJson(update.result!) as { updated: number; failed: number; results: { error?: string }[] };
+        expect(updateData.updated).toBe(0);
+        expect(updateData.failed).toBe(1);
+        expect(updateData.results[0].error).toContain('not writable');
+
+        const deleted = await callTool('delete_questions_batch', { ids: ['abc123'] });
+        const deleteData = toolJson(deleted.result!) as { deleted: number; failed: string[] };
+        expect(deleteData.deleted).toBe(0);
+        expect(deleteData.failed).toEqual(['abc123']);
+
+        const moved = await callTool('move_questions_batch', { ids: ['abc123'], subjectId: 'math' });
+        const moveData = toolJson(moved.result!) as { moved: number; failed: string[] };
+        expect(moveData.moved).toBe(0);
+        expect(moveData.failed).toEqual(['abc123']);
+        expect(await database.errorItem.findUnique({ where: { id: 'shared-item' } })).not.toBeNull();
+
+        await database.notebookShare.update({
+            where: { subjectId_memberId: { subjectId: 'shared-math', memberId: 'user-1' } },
+            data: { role: 'edit' },
+        });
+        const edited = await callTool('update_questions_batch', { ids: ['abc123'], source: '可编辑修改' });
+        const editedData = toolJson(edited.result!) as { updated: number; failed: number };
+        expect(editedData.updated).toBe(1);
+        expect(editedData.failed).toBe(0);
+        expect((await database.errorItem.findUnique({ where: { id: 'shared-item' } }))?.source).toBe('可编辑修改');
+    });
+
+    it('共享错题本被降级或移除后 MCP AI 写工具与练习工具按角色拦截', async () => {
+        await createSharedQuestion('read');
+
+        const writeTools: [string, Record<string, unknown>][] = [
+            ['reanswer_question', { id: 'abc123' }],
+            ['retag_question', { id: 'abc123' }],
+            ['redraw_figure', { id: 'abc123' }],
+            ['fix_latex', { id: 'abc123' }],
+            ['generate_svg_animation', { id: 'abc123' }],
+            ['analyze_geogebra', { id: 'abc123' }],
+        ];
+        for (const [name, args] of writeTools) {
+            const response = await callTool(name, args);
+            expect(response.result?.isError).toBe(true);
+            expect(response.result?.content[0].text).toContain('not writable');
+        }
+        expect(mocks.reanswerQuestion).not.toHaveBeenCalled();
+        expect(mocks.suggestKnowledgeTags).not.toHaveBeenCalled();
+        expect(mocks.generateFigureSvg).not.toHaveBeenCalled();
+        expect(mocks.fixLatex).not.toHaveBeenCalled();
+        expect(mocks.generateSvgAnimation).not.toHaveBeenCalled();
+        expect(mocks.analyzeForGeogebra).not.toHaveBeenCalled();
+        expect(await database.errorItem.findUnique({
+            where: { id: 'shared-item' },
+            select: { answerText: true, figureSvg: true, svgAnimation: true, geogebraCommands: true },
+        })).toMatchObject({ answerText: '42', figureSvg: null, svgAnimation: null, geogebraCommands: null });
+
+        // 只读成员可通过练习工具记录自己的作答，但错题掌握度不变
+        const masteryFields = { masteryProbability: true, masteryLevel: true, masterySource: true, masteryReason: true, masteryEvaluatedAt: true } as const;
+        const masteryBefore = await database.errorItem.findUnique({ where: { id: 'shared-item' }, select: masteryFields });
+        const recorded = await callTool('record_practice_result', { errorItemId: 'abc123', result: 'correct' });
+        expect(recorded.result?.isError).toBeFalsy();
+        expect(await database.errorItem.findUnique({ where: { id: 'shared-item' }, select: masteryFields })).toEqual(masteryBefore);
+
+        // 提升为可编辑成员后可以正常改写
+        await database.notebookShare.update({
+            where: { subjectId_memberId: { subjectId: 'shared-math', memberId: 'user-1' } },
+            data: { role: 'edit' },
+        });
+        mocks.reanswerQuestion.mockResolvedValue(reanswerResult({ answerText: '成员重新解答' }));
+        const edited = await callTool('reanswer_question', { id: 'abc123' });
+        const editedData = toolJson(edited.result!) as { saved: boolean };
+        expect(editedData.saved).toBe(true);
+        expect((await database.errorItem.findUnique({ where: { id: 'shared-item' } }))?.answerText).toBe('成员重新解答');
+
+        // 移除共享后，读写练习工具都不能再基于该题
+        await database.notebookShare.delete({
+            where: { subjectId_memberId: { subjectId: 'shared-math', memberId: 'user-1' } },
+        });
+        mocks.consumeAiQuota.mockClear();
+        const readTools: [string, Record<string, unknown>][] = [
+            ['generate_variant', { errorItemId: 'abc123' }],
+            ['get_variant', { errorItemId: 'abc123' }],
+            ['grade_answer', { errorItemId: 'abc123', userAnswer: '42' }],
+            ['record_practice_result', { errorItemId: 'abc123', result: 'correct' }],
+        ];
+        for (const [name, args] of readTools) {
+            const response = await callTool(name, args);
+            expect(response.result?.isError).toBe(true);
+            expect(response.result?.content[0].text.toLowerCase()).toContain('not found');
+        }
+        expect(mocks.consumeAiQuota).not.toHaveBeenCalled();
     });
 
     it('list_tags 返回叶子知识点标签', async () => {

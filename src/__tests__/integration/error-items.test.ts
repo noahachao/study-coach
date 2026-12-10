@@ -399,7 +399,7 @@ describe('/api/error-items', () => {
                 answerText: 'x = 3',
                 analysis: '移项得 x = 5 - 2 = 3',
                 knowledgePoints: ['一元一次方程', '移项'],
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
             };
 
             const createdItem = {
@@ -533,7 +533,7 @@ describe('/api/error-items', () => {
                 answerText: '2',
                 analysis: '简单加法',
                 knowledgePoints: ['加法'],
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
                 subjectId: 'subject-math-id',
             };
 
@@ -565,7 +565,7 @@ describe('/api/error-items', () => {
                 answerText: 'x = 5',
                 analysis: '解析',
                 knowledgePoints: ['方程'],
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
                 gradeSemester: '初一上期',
                 paperLevel: 'group-a',
             };
@@ -618,7 +618,7 @@ describe('/api/error-items', () => {
                 answerText: '答案',
                 analysis: '解析',
                 knowledgePoints: ['知识点'],
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
                 // 不提供 gradeSemester，应该自动计算
             };
 
@@ -651,7 +651,7 @@ describe('/api/error-items', () => {
                 answerText: '答案',
                 analysis: '解析',
                 knowledgePoints: '一元一次方程, 移项',
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
             };
 
             mocks.mockPrismaErrorItem.create.mockResolvedValue({
@@ -682,7 +682,7 @@ describe('/api/error-items', () => {
                 answerText: 'x = 3',
                 analysis: '移项得 x = 5 - 2 = 3',
                 knowledgePoints: '["一元一次方程", "移项"]',
-                originalImageUrl: 'data:image/png;base64,test...',
+                originalImageUrl: 'data:image/png;base64,QUJD',
                 masteryLevel: 0,
                 subject: { id: 'math', name: '数学' },
             };
@@ -872,6 +872,33 @@ describe('/api/error-items', () => {
             expect(data.knowledgePoints).toContain('新知识点1');
         });
 
+        it('知识点超过 50 个、非法 JSON 或正文超长时返回 400', async () => {
+            const existingItem = { id: 'error-item-1', userId: 'user-123' };
+            mocks.mockPrismaErrorItem.findUnique.mockResolvedValue(existingItem);
+
+            const tooMany = await PUT(new Request('http://localhost/api/error-items/error-item-1', {
+                method: 'PUT',
+                body: JSON.stringify({ knowledgePoints: Array.from({ length: 51 }, (_, index) => `标签${index}`) }),
+                headers: { 'Content-Type': 'application/json' },
+            }), { params: Promise.resolve({ id: 'error-item-1' }) });
+            expect(tooMany.status).toBe(400);
+
+            const invalidJson = await PUT(new Request('http://localhost/api/error-items/error-item-1', {
+                method: 'PUT',
+                body: JSON.stringify({ knowledgePoints: 'not-json' }),
+                headers: { 'Content-Type': 'application/json' },
+            }), { params: Promise.resolve({ id: 'error-item-1' }) });
+            expect(invalidJson.status).toBe(400);
+
+            const longText = await PUT(new Request('http://localhost/api/error-items/error-item-1', {
+                method: 'PUT',
+                body: JSON.stringify({ questionText: 'x'.repeat(20_001) }),
+                headers: { 'Content-Type': 'application/json' },
+            }), { params: Promise.resolve({ id: 'error-item-1' }) });
+            expect(longText.status).toBe(400);
+            expect(mocks.mockPrismaErrorItem.update).not.toHaveBeenCalled();
+        });
+
         it('应该成功更新年级学期', async () => {
             const existingItem = {
                 id: 'error-item-1',
@@ -976,6 +1003,14 @@ describe('/api/error-items', () => {
             expect(mocks.mockPrismaErrorItem.update).toHaveBeenCalledTimes(4);
         });
 
+        it('GeoGebra 命令超长时返回 400', async () => {
+            const response = await PUT(new Request('http://localhost/api/error-items/e1', {
+                method: 'PUT', body: JSON.stringify({ geogebraCommands: 'x'.repeat(50_001) }),
+            }), { params: Promise.resolve({ id: 'e1' }) });
+            expect(response.status).toBe(400);
+            expect(mocks.mockPrismaErrorItem.update).not.toHaveBeenCalled();
+        });
+
         it('字段类型非法时返回 400', async () => {
             for (const body of [
                 { questionText: 123 },
@@ -1006,6 +1041,26 @@ describe('/api/error-items', () => {
                 }), { params: Promise.resolve({ id: 'e1' }) });
                 expect(response.status).not.toBe(400);
             }
+        });
+
+        it('事务内复核 expectedUpdatedAt：事务外校验后被并发更新覆盖时返回 409', async () => {
+            const staleUpdatedAt = new Date('2026-01-01T00:00:00.000Z');
+            const freshUpdatedAt = new Date('2026-01-01T00:00:01.000Z');
+            const existingItem = { id: 'e1', userId: 'user-123', updatedAt: staleUpdatedAt };
+            // 事务外预检返回旧版本；角色查询读取归属；事务内复核读到并发提交后的版本
+            mocks.mockPrismaErrorItem.findUnique
+                .mockResolvedValueOnce(existingItem)
+                .mockResolvedValueOnce({ userId: 'user-123', subjectId: null })
+                .mockResolvedValueOnce({ updatedAt: freshUpdatedAt });
+
+            const response = await PUT(new Request('http://localhost/api/error-items/e1', {
+                method: 'PUT',
+                body: JSON.stringify({ questionText: '并发编辑后的正文', expectedUpdatedAt: staleUpdatedAt.toISOString() }),
+            }), { params: Promise.resolve({ id: 'e1' }) });
+
+            expect(response.status).toBe(409);
+            expect((await response.json()).message).toBe('ITEM_UPDATED_BY_OTHER');
+            expect(mocks.mockPrismaErrorItem.update).not.toHaveBeenCalled();
         });
 
         it('应该拒绝更新其他用户的错题', async () => {
@@ -1510,7 +1565,7 @@ describe('/api/error-items', () => {
             const data = await response.json();
 
             expect(response.status).toBe(403);
-            expect(data.message).toContain('Not authorized');
+            expect(data.message).toContain('Only the owner or an administrator');
             expect(mocks.mockPrismaErrorItem.delete).not.toHaveBeenCalled();
         });
 

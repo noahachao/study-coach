@@ -9,6 +9,7 @@ import { trimTrailingSlashes } from '../utils';
 import { withModelOutputLimit } from './truncation';
 import { isAIErrorCode, parseErrorCode } from './error-classification';
 import { normalizeThinkingLevel } from './thinking-level';
+import { parseImagePayload } from './image-data-url';
 import type { ThinkingLevel } from './thinking-level';
 
 const logger = createLogger('ai:anthropic');
@@ -22,8 +23,8 @@ const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 type ImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
 type UserContent = string | Anthropic.ContentBlockParam[];
 
-function toImageMediaType(mimeType: string | undefined): ImageMediaType {
-    const normalized = (mimeType || '').toLowerCase();
+function toImageMediaType(mimeType: string): ImageMediaType {
+    const normalized = mimeType.toLowerCase();
     if (normalized === 'image/png' || normalized === 'image/gif' || normalized === 'image/webp') {
         return normalized;
     }
@@ -31,14 +32,14 @@ function toImageMediaType(mimeType: string | undefined): ImageMediaType {
 }
 
 function imageBlock(base64: string, mimeType?: string): Anthropic.ImageBlockParam {
-    // 兼容 data URL（data:image/png;base64,xxx）和纯 base64
-    const match = base64.match(/^data:([^;]+);base64,([\s\S]*)$/);
+    // 兼容 data URL（data:image/png;base64,xxx）和纯 base64；声明类型优先于传入类型
+    const payload = parseImagePayload(base64, mimeType);
     return {
         type: 'image',
         source: {
             type: 'base64',
-            media_type: toImageMediaType(match ? match[1] : mimeType),
-            data: match ? match[2] : base64,
+            media_type: toImageMediaType(payload.mimeType),
+            data: payload.data,
         },
     };
 }
@@ -82,6 +83,32 @@ function anthropicUsage(usage: Partial<Anthropic.Usage> | null | undefined): Com
     const parts = [usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens]
         .filter((value): value is number => typeof value === 'number');
     return compactUsage(parts.length > 0 ? parts.reduce((sum, value) => sum + value, 0) : undefined, usage.output_tokens);
+}
+
+type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Claude 4.6 及 5+ 支持自适应思考和 xhigh / max；更早版本最高只到 high */
+function isAdaptiveEffortModel(model: string): boolean {
+    return /(^|\/)claude-(opus|sonnet|fable|mythos|haiku)-([5-9]|4[-.][6-9])/i.test(model);
+}
+
+function isLegacyClaudeModel(model: string): boolean {
+    return /(^|\/)claude-/i.test(model) && !isAdaptiveEffortModel(model);
+}
+
+function resolveAnthropicThinkingParams(
+    model: string,
+    level: ThinkingLevel | undefined,
+): { output_config?: { effort: AnthropicEffort }; thinking?: { type: 'adaptive' } } {
+    if (!level || level === 'none') return {};
+    let effort: AnthropicEffort = level === 'minimal' ? 'low' : level;
+    if ((effort === 'xhigh' || effort === 'max') && isLegacyClaudeModel(model)) {
+        effort = 'high';
+    }
+    return {
+        output_config: { effort },
+        ...(isAdaptiveEffortModel(model) ? { thinking: { type: 'adaptive' as const } } : {}),
+    };
 }
 
 /**
@@ -138,12 +165,13 @@ export class AnthropicProvider extends BaseAIProvider {
             } else if (request.extraUserText) {
                 content = `${request.user}\n${request.extraUserText}`;
             }
+            const thinkingParams = resolveAnthropicThinkingParams(this.model, this.thinkingLevel);
             const { data: message, response: httpResponse } = await this.client.messages.create({
                 model: this.model,
                 max_tokens: limit,
                 system: request.system,
                 messages: [{ role: 'user', content }],
-                ...(this.thinkingLevel ? { output_config: { effort: this.thinkingLevel } } : {}),
+                ...thinkingParams,
             }, { signal: request.signal }).withResponse();
             requestId = readRequestId(httpResponse.headers);
             // 兼容接口的推理模型会返回 thinking 块，只取正文

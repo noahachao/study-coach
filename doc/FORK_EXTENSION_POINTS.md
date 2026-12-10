@@ -13,7 +13,7 @@ fork 项目可在此文件中：
 - **替换品牌图标**：修改 `APP_BRAND.iconSrc`，无需改动 `src/components/app-shell.tsx`。
 - **新增翻译 key**：在 `src/lib/i18n/zh.ts` 与 `src/lib/i18n/en.ts` 的 `nav` 节（中英文同步）中添加对应 key。
 
-移动端底部导航使用 `MOBILE_NAV_ITEMS`（`NAV_ITEMS` 的 4 项子集：录入、错题本、练习、统计），列数按其长度自动计算，无需手工调整样式；复习/试卷/真题库在手机上从练习页顶部的快捷入口进入，桌面端顶部导航仍显示全部 `NAV_ITEMS`。修改底部入口时同步维护 `MOBILE_NAV_ITEMS`。
+移动端底部导航使用 `MOBILE_NAV_ITEMS`（`getMobileNavItems()` 生成的 5 项：录入、错题本、练习、第 4 项、统计），列数按其长度自动计算，无需手工调整样式；第 4 项按用户偏好 `mobileNavFourth` 在试卷（默认）与复习之间切换，真题库在手机上从练习页顶部的快捷入口进入，桌面端顶部导航仍显示全部 `NAV_ITEMS`。修改底部入口时同步维护 `getMobileNavItems()` 与 `MOBILE_NAV_ITEMS`。
 
 纯函数 `isBarePath(pathname)` 与 `findActiveNavKey(pathname)` 已导出供测试和外部使用。
 
@@ -176,6 +176,31 @@ registerQuestionSaveHook(myHook);
 - 钩子在事务内运行，执行时间直接拉长事务持有时间；**不要在钩子里调用外部网络或执行耗时计算**，只做同库的数据写入。
 - 进程内按注册顺序依次执行；`clearQuestionSaveHooksForTest` 仅供测试清空注册表。
 
+## 错题本创建钩子
+
+文件：`src/lib/notebook-hooks.ts`
+
+fork 项目可在新建错题本（`Subject`）后同步执行自定义逻辑（如自动为家长/管理员建立 `NotebookShare` 共享关系），无需改动 `src/app/api/notebooks/route.ts`：
+
+```ts
+import type { NotebookCreateHook } from "@/lib/notebook-hooks";
+import { registerNotebookCreateHook } from "@/lib/notebook-hooks";
+
+const autoShareHook: NotebookCreateHook = async (event) => {
+    // event: { userId, subjectId, name, stage, subjectKey, origin }
+    await shareNotebookWithParent(event.userId, event.subjectId);
+};
+
+registerNotebookCreateHook(autoShareHook);
+```
+
+触发时机与错误处理语义：
+
+- `POST /api/notebooks` 手动创建错题本成功后触发，`origin` 为 `"manual"`。
+- `GET /api/notebooks` 首次自动初始化默认错题本（数学/英语）后，为每个新建错题本依次触发，`origin` 为 `"auto-default"`。
+- 钩子在错题本入库**之后**按注册顺序执行；单个钩子抛出异常时仅记录 `logger.error` 并继续执行后续钩子，不会影响用户正常的错题本创建主流程。
+- `clearNotebookCreateHooksForTest` 仅供测试清空注册表。
+
 ## AI 账户：额度、AI 配置与用量
 
 文件：`src/lib/ai/account.ts`（接口）、`src/lib/ai/account-default.ts`（默认实现）
@@ -188,6 +213,18 @@ AI 调用前的额度判断、每个用户使用的 AI 配置、每次补全的�
 | `resolveConfig(scope)` | 每次 `getAIService({ userId, kind })` | 返回 `null`，使用全站配置 |
 | `record(scope, provider, event)` | 每次补全结束（成功或失败） | 写入 `AiCompletion` |
 | `onUserDeleted(userId)` | 自助注销、管理员删除用户、系统初始化删除用户成功之后 | 无操作 |
+| `getCapabilities?(userId)` | `GET /api/account/capabilities`（前端查询当前用户可见性标志与扩展元数据） | 未实现，接口返回 `{}` |
+
+### 账号扩展能力与前端可见性
+
+- 接口：`GET /api/account/capabilities`（需登录，未登录返回 401）。
+- 返回结构 `UserAccountCapabilities`：
+  - `hideAiSettings?: boolean`：为 `true` 时在设置弹窗中隐藏「AI 设置」标签页与内容（默认 `false`）。
+  - `hideSelfDelete?: boolean`：为 `true` 时在设置弹窗「危险操作」中隐藏账号自助注销入口（例如受控子账号由主账号管理，默认 `false`）。
+  - `meta?: Record<string, unknown>`：透传给下游扩展前端组件的只读元数据（如套餐名、家庭角色标识）。
+- 容错：若 `getCapabilities` 抛出异常，接口记录 `logger.warn` 并降级返回 `{}`，不影响界面加载。
+- 前端消费：通过 `src/lib/hooks/use-account-capabilities.ts`（`useAccountCapabilities()`，按用户 ID 缓存并去重并发请求）获取。
+- 顶栏扩展插槽：参照 `AI_ACCOUNT_EXTENSION` 模式，可通过环境变量 `APP_SHELL_EXTENSION=src/extensions/local/app-shell.tsx`（虚拟模块 `@wrong-notebook/app-shell-extension`，默认空实现见 `src/lib/app-shell-extension-default.tsx`）导出 `getExtraNavItems(capabilities)` 与 `AppShellHeaderExtension({ capabilities })`，在不修改 `src/components/app-shell.tsx` 的前提下向顶栏注入额外导航项或账户状态徽标。
 
 约定：
 

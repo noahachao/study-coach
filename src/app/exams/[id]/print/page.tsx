@@ -34,6 +34,7 @@ export default function ExamPrintPage() {
     const params = useParams();
     const { t, language } = useLanguage();
     const [paper, setPaper] = useState<ExamPaperDetail | null>(null);
+    const [loadError, setLoadError] = useState(false);
     usePageTitle(t.exam.title, paper?.title, t.pageTitle.examPrint);
     // 「包含答案页」默认不勾选，选择结果记在本机浏览器，下次打印沿用
     const [includeAnswers, setIncludeAnswers] = useStoredChoice(EXAM_PRINT_INCLUDE_ANSWERS_STORAGE_KEY, ["1", "0"] as const, "0");
@@ -130,10 +131,23 @@ export default function ExamPrintPage() {
     useEffect(() => {
         apiClient.get<ExamPaperDetail>(`/api/exams/${params.id}`)
             .then(setPaper)
-            .catch(() => setPaper(null));
+            .catch(() => setLoadError(true));
     }, [params.id]);
 
-    if (!paper) return <div className="p-8 text-center">{t.common.loading}</div>;
+    if (!paper) {
+        if (loadError) {
+            return (
+                <main className="min-h-screen bg-muted/30 p-8 print:bg-white">
+                    <div className="mx-auto flex max-w-xl flex-col items-center gap-4 text-center">
+                        <p className="font-semibold">{t.exam.printLoadFailed}</p>
+                        <p className="text-sm text-muted-foreground">{t.exam.printLoadFailedHint}</p>
+                        <BackButton fallbackUrl={`/exams/${params.id}`} />
+                    </div>
+                </main>
+            );
+        }
+        return <div className="p-8 text-center">{t.common.loading}</div>;
+    }
 
     const figureQuestions = paper.questions.filter((question) => question.status === "ready" && question.questionText && Boolean(question.figureSvg || question.figureImage || question.figureUploadImage));
     const readyCount = paper.questions.filter((question) => question.status === "ready" && question.questionText).length;
@@ -176,7 +190,7 @@ export default function ExamPrintPage() {
     };
 
     return (
-        <main className="min-h-screen bg-white">
+        <main className="min-h-screen bg-muted/30 print:bg-white">
             <style>{EXAM_PRINT_CSS}</style>
             <div className="print:hidden sticky top-0 z-10 border-b bg-background p-3 shadow-sm">
                 <div className="max-w-4xl mx-auto flex flex-wrap items-center gap-3">
@@ -193,7 +207,7 @@ export default function ExamPrintPage() {
                     <div className="flex items-center gap-2 text-sm">
                         <span className="shrink-0">{t.exam.answerSpace}</span>
                         <Select value={answerSpace} onValueChange={changeAnswerSpace}>
-                            <SelectTrigger className="h-8 w-40">
+                            <SelectTrigger className="h-8 w-40" aria-label={t.exam.answerSpace}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>

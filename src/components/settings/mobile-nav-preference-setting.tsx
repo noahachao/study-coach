@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useMobileNav } from "@/contexts/MobileNavContext";
+import { useNavigationPreferences } from "@/contexts/NavigationPreferencesContext";
 import { getErrorMessage } from "@/lib/error-message";
 import { frontendLogger } from "@/lib/frontend-logger";
 import type { MobileNavFourth } from "@/lib/mobile-nav";
@@ -12,7 +12,7 @@ import type { MobileNavFourth } from "@/lib/mobile-nav";
 /** 选择手机底部导航栏的第 4 个入口，保存到当前账号。 */
 export function MobileNavPreferenceSetting() {
     const { t } = useLanguage();
-    const { fourth, loaded, setFourth } = useMobileNav();
+    const { fourth, loaded, setFourth } = useNavigationPreferences();
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
 
@@ -40,12 +40,12 @@ export function MobileNavPreferenceSetting() {
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                    <SelectItem value="exams">{t.settings?.general?.mobileNavFourthOptions?.exams || "试卷"}</SelectItem>
-                    <SelectItem value="review">{t.settings?.general?.mobileNavFourthOptions?.review || "复习"}</SelectItem>
+                    <SelectItem value="exams">{t.settings?.general?.mobileNavFourthOptions?.exams || "Exams"}</SelectItem>
+                    <SelectItem value="review">{t.settings?.general?.mobileNavFourthOptions?.review || "Review"}</SelectItem>
                 </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-                {t.settings?.general?.mobileNavFourthDesc || "选择手机底部导航栏的第 4 个入口，默认为试卷。"}
+                {t.settings?.general?.mobileNavFourthDesc || "Choose the 4th entry in the mobile bottom navigation. Exams is the default."}
             </p>
             {message && <p className="text-xs text-muted-foreground" role="status">{message}</p>}
         </div>

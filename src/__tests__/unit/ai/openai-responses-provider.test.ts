@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
     userFindUnique: vi.fn(),
     record: vi.fn().mockResolvedValue(undefined),
     fetch: vi.fn<typeof fetch>(),
+    dnsLookup: vi.fn(),
 }));
+
+vi.mock('node:dns/promises', () => ({ lookup: mocks.dnsLookup }));
 
 vi.mock('next-auth', () => ({ getServerSession: mocks.getServerSession }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
@@ -60,6 +63,7 @@ describe('OpenAI Responses API', () => {
         mocks.getAppConfig.mockReturnValue({ aiProvider: 'openai-responses', 'openai-responses': { apiKey: 'test-key' } });
         mocks.getServerSession.mockResolvedValue({ user: { id: 'admin-1', email: 'admin@localhost', role: 'admin' } });
         mocks.userFindUnique.mockResolvedValue({ id: 'admin-1', role: 'admin' });
+        mocks.dnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
     });
     afterEach(() => vi.unstubAllGlobals());
 
@@ -73,7 +77,7 @@ describe('OpenAI Responses API', () => {
         expect(request.url).toBe('https://api.openai.com/v1/responses');
         expect(request.headers.get('Authorization')).toBe('Bearer test-key');
         expect(await request.json()).toMatchObject({
-            model: 'gpt-6.1-sol', instructions: expect.any(String), store: false, max_output_tokens: 128000,
+            model: 'gpt-6.2-sol', instructions: expect.any(String), store: false, max_output_tokens: 128000,
             input: [{ role: 'user', content: [{ type: 'input_text', text: expect.stringContaining('1+1=?') }] }],
         });
         expect(result.tags).toEqual(['加法']);

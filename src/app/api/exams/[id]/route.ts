@@ -3,7 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { notFound, validationError, internalError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
-import { generateExamPaper, isPaperGenerating } from "@/lib/exam/exam";
+import { generateExamPaper, isPaperGenerating, resolveQuestionMode } from "@/lib/exam/exam";
+import type { ExamMode } from "@/lib/exam/exam";
 import { FIGURE_ALIGNS, MAX_FIGURE_SCALE, MIN_FIGURE_SCALE, normalizeFigureAlign, normalizeFigureScale } from "@/lib/figure-scale";
 import type { FigureAlign } from "@/lib/figure-scale";
 import { MAX_CUSTOM_ANSWER_SPACE_PX, MIN_CUSTOM_ANSWER_SPACE_PX, normalizeCustomAnswerSpacePx } from "@/lib/exam/exam-answer-space";
@@ -13,6 +14,7 @@ import { normalizeQuestionType } from "@/lib/question/question-type";
 import { parseSubQuestions, splitSubQuestions } from "@/lib/question/sub-questions";
 import { withUser } from "@/lib/api-handler";
 import type { AuthenticatedContext } from "@/lib/api-handler";
+import { toClientMediaUrl } from "@/lib/media/persist";
 
 const logger = createLogger('api:exams:id');
 
@@ -85,7 +87,7 @@ export const GET = withUser(async (
                     orderBy: { order: 'asc' },
                     include: {
                         errorItem: { select: { id: true, shortId: true, seqNo: true, questionType: true, subQuestions: true, subject: { select: { name: true } } } },
-                        practiceRecords: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, result: true, createdAt: true, subResults: true, score: true } },
+                        practiceRecords: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, result: true, createdAt: true, subResults: true, score: true, mistakeAnalysis: true, wrongAnswerText: true } },
                         answerCrops: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, questionId: true, image: true, source: true } },
                     },
                 },
@@ -107,13 +109,23 @@ export const GET = withUser(async (
             void generateExamPaper(paper.id);
         }
 
-        const { userId: _userId, questions, ...rest } = paper;
+        const { userId: _userId, questions, answerSheets, ...rest } = paper;
         return NextResponse.json({
             ...rest,
+            ...(Array.isArray(answerSheets)
+                ? {
+                    answerSheets: answerSheets.map((sheet) => ({
+                        ...sheet,
+                        image: toClientMediaUrl(sheet.image) ?? sheet.image,
+                    })),
+                }
+                : {}),
             questions: questions.map(({ errorItem, practiceRecords, answerCrops, ...question }) => ({
                 ...question,
+                ...(question.figureImage !== undefined ? { figureImage: toClientMediaUrl(question.figureImage) } : {}),
+                ...(question.figureUploadImage !== undefined ? { figureUploadImage: toClientMediaUrl(question.figureUploadImage) } : {}),
                 // 原题直出沿用错题已保存的小问边界；举一反三按生成题文字拆分
-                subQuestions: paper.mode === 'original'
+                subQuestions: resolveQuestionMode(question.mode, paper.mode as ExamMode) === 'original'
                     ? parseSubQuestions(errorItem?.subQuestions)
                     : splitSubQuestions(question.questionText, question.answerText),
                 figureScale: normalizeFigureScale(question.figureScale),
@@ -125,7 +137,12 @@ export const GET = withUser(async (
                 notebookName: errorItem?.subject?.name ?? null,
                 sourceSeqNo: errorItem?.seqNo ?? null,
                 attempts: practiceRecords,
-                answerCrops,
+                answerCrops: Array.isArray(answerCrops)
+                    ? answerCrops.map((crop) => ({
+                        ...crop,
+                        image: toClientMediaUrl(crop.image) ?? crop.image,
+                    }))
+                    : answerCrops,
             })),
         });
     } catch (error) {

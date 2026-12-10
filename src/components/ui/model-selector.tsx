@@ -107,7 +107,7 @@ export function ModelSelector({ provider, apiKey, baseUrl, currentModel, onModel
 
     // 模型列表已拉取时按列表反馈判断；未拉取时按模型名推断，刷新后随列表更新
     const listedModel = models.find((model) => model.id === currentModel);
-    const thinkingSupported = resolveThinkingCapability(provider, currentModel || '', listedModel).supported;
+    const thinkingCapability = resolveThinkingCapability(provider, currentModel || '', listedModel);
 
     return (
         <div className="space-y-2">
@@ -143,7 +143,15 @@ export function ModelSelector({ provider, apiKey, baseUrl, currentModel, onModel
                     <Input
                         value={customModel}
                         onChange={(e) => handleCustomModelChange(e.target.value)}
-                        placeholder={isVendorProvider(provider) ? VENDOR_PRESETS[provider].model : provider === 'openai' ? "gpt-6.1-sol" : "gemini-1.5-flash"}
+                        placeholder={
+                            isVendorProvider(provider)
+                                ? VENDOR_PRESETS[provider].model
+                                : provider === 'openai'
+                                    ? 'gpt-6.2-sol'
+                                    : provider === 'anthropic'
+                                        ? 'claude-sonnet-5-5'
+                                        : 'gemini-4-hydrogen'
+                        }
                     />
                     {models.length > 0 && (
                         <Button
@@ -183,7 +191,8 @@ export function ModelSelector({ provider, apiKey, baseUrl, currentModel, onModel
                 <ThinkingLevelSelector
                     value={thinkingLevel}
                     onChange={onThinkingLevelChange}
-                    supported={thinkingSupported}
+                    supported={thinkingCapability.supported}
+                    levels={thinkingCapability.levels}
                 />
             )}
         </div>

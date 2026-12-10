@@ -2,6 +2,7 @@ import "server-only";
 
 import fs from 'fs';
 import path from 'path';
+import { writeFileAtomicSync, MAX_ATOMIC_RENAME_RETRIES } from '../atomic-file';
 import { createLogger } from '../logger';
 import { DEFAULT_QUESTION_NUMBERING, isQuestionNumbering } from "../seq-no/seq-no-format";
 import type { QuestionNumbering } from "../seq-no/seq-no-format";
@@ -36,16 +37,12 @@ function readConfigFile(): string | null {
     }
 }
 
+/** Windows NTFS 上杀毒扫描或并发读取可能让 rename 短暂失败，按次数与间隔重试 */
+export const MAX_CONFIG_RENAME_RETRIES = MAX_ATOMIC_RENAME_RETRIES;
+
 /** 先写临时文件再改名替换，避免其他请求读到写了一半的配置 */
 function writeConfigFile(config: unknown): void {
-    const file = configFilePath();
-    const directory = path.dirname(file);
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    fs.chmodSync(directory, 0o700);
-    fs.writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
-    fs.chmodSync(tmp, 0o600);
-    fs.renameSync(tmp, file);
+    writeFileAtomicSync(configFilePath(), JSON.stringify(config, null, 2), { mode: 0o600, directoryMode: 0o700 });
 }
 
 export function getAppConfig(): AppConfig {

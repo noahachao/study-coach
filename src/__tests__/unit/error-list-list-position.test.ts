@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
     LIST_POSITION_STORAGE_PREFIX,
     listPositionKey,
     readListPosition,
+    updateListPositionItem,
     writeListPosition,
 } from '@/lib/error-list/list-position';
 import type { ErrorListFilters } from '@/lib/error-list/error-list-filters';
@@ -43,6 +45,15 @@ describe('readListPosition / writeListPosition', () => {
         sessionStorage.setItem(key, 'not json');
         expect(readListPosition(sessionStorage, key)).toBeNull();
         expect(readListPosition(sessionStorage, 'missing-key')).toBeNull();
+    });
+
+    it('支持记录与更新锚点题目 ID', () => {
+        const key = listPositionKey('physics');
+        writeListPosition(sessionStorage, key, { page: 2, scrollY: 450, filters, itemId: 'item-3' });
+        expect(readListPosition(sessionStorage, key)).toEqual({ page: 2, scrollY: 450, filters, itemId: 'item-3' });
+
+        updateListPositionItem(sessionStorage, key, 'item-4');
+        expect(readListPosition(sessionStorage, key)?.itemId).toBe('item-4');
     });
 
     it('写入失败不抛错', () => {

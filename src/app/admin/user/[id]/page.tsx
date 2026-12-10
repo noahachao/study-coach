@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/lib/feedback";
+import { useAdminViewAs } from "@/contexts/AdminViewAsContext";
 import { AdminUserDetail } from "@/types/api";
 
 export default function AdminUserDetailPage() {
@@ -22,6 +23,7 @@ export default function AdminUserDetailPage() {
     const router = useRouter()
     const params = useParams()
     const { t } = useLanguage()
+    const { switchViewingAs } = useAdminViewAs()
     const [data, setData] = useState<AdminUserDetail | null>(null)
     usePageTitle(t.admin.dashboard.title, data?.user.name || data?.user.email)
     const [loading, setLoading] = useState(true)
@@ -44,7 +46,7 @@ export default function AdminUserDetailPage() {
     const enterViewAs = async (destination: string) => {
         setEntering(true)
         try {
-            await apiClient.post("/api/admin/view-as", { userId })
+            await switchViewingAs(userId, data ? { id: data.user.id, name: data.user.name ?? null, email: data.user.email } : undefined)
             router.push(destination)
             router.refresh()
         } catch (error) {

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
-import { internalError } from "@/lib/api-errors";
+import { internalError, validationError } from "@/lib/api-errors";
 import { withUser } from "@/lib/api-handler";
 import type { AuthenticatedContext } from "@/lib/api-handler";
 import { createLogger } from "@/lib/logger";
@@ -9,8 +10,13 @@ import { ERROR_ITEM_LIST_SELECT, ERROR_ITEM_PRINT_SELECT, printImageUrl } from "
 import { parseErrorListQueryParams, buildErrorListWhere } from "@/lib/error-list/error-list-query";
 import { masteryStatusOf } from "@/lib/mastery-status";
 import { getNotebookAccessSets } from "@/lib/notebook-access";
+import { toClientMediaUrl } from "@/lib/media/persist";
 
 const logger = createLogger('api:error-items:list');
+
+const printByIdsSchema = z.object({
+    ids: z.array(z.string().trim().min(1)).min(1).max(2000),
+});
 
 export const GET = withUser(async (req: Request, { user }: AuthenticatedContext) => {
     const { searchParams } = new URL(req.url);
@@ -56,6 +62,52 @@ export const GET = withUser(async (req: Request, { user }: AuthenticatedContext)
 });
 
 /**
+ * POST /api/error-items/list
+ * 按指定错题 ID 列表读取打印视图（多选后「打印已选题目」使用，避免 URL 参数过长），
+ * 仅返回当前用户有读取权限的题目，并尽量保持传入顺序。
+ */
+export const POST = withUser(async (req: Request, { user }: AuthenticatedContext) => {
+    try {
+        const parsed = printByIdsSchema.safeParse(await req.json().catch(() => null));
+        if (!parsed.success) {
+            return validationError("Invalid item ids", parsed.error.issues);
+        }
+        const uniqueIds = Array.from(new Set(parsed.data.ids));
+        const access = await getNotebookAccessSets(user.id);
+        const accessWhere: Prisma.ErrorItemWhereInput = access.readIds.length === 0
+            ? { userId: user.id, subjectId: null }
+            : { OR: [{ userId: user.id, subjectId: null }, { subjectId: { in: access.readIds } }] };
+
+        const byId = new Map<string, Awaited<ReturnType<typeof findPrintItems>>[number]>();
+        for (let start = 0; start < uniqueIds.length; start += PRINT_IMAGE_BATCH_SIZE) {
+            const batchIds = uniqueIds.slice(start, start + PRINT_IMAGE_BATCH_SIZE);
+            const batchRows = await findPrintItems({
+                where: { AND: [accessWhere, { id: { in: batchIds } }] },
+            });
+            for (const row of batchRows) byId.set(row.id, row);
+        }
+
+        const ordered = uniqueIds
+            .map((id) => byId.get(id))
+            .filter((row): row is NonNullable<typeof row> => Boolean(row));
+
+        return NextResponse.json({
+            items: ordered.map(({ _count, ...item }) => ({
+                ...item,
+                masteryStatus: masteryStatusOf(_count.practiceRecords, item.masteryProbability, user.masteryThreshold),
+            })),
+            total: ordered.length,
+            page: 1,
+            pageSize: ordered.length,
+            totalPages: 1,
+        });
+    } catch (error) {
+        logger.error({ error }, 'Error fetching print items by ids');
+        return internalError("Failed to fetch error items");
+    }
+});
+
+/**
  * 打印视图：读取解答与配图；base64 原图换成懒加载的图片接口链接，外部链接原样返回。
  * 原图类型只在 SQLite 中按前缀判断，不把 base64 读入服务端内存，也不随列表返回。
  */
@@ -68,11 +120,16 @@ async function findPrintItems(args: Pick<Prisma.ErrorItemFindManyArgs, "where" |
     // SQLite 参数上限；每批 500 条远低于该上限，既保留在 SQL 里按前缀判断、不把 base64 读进内存。
     for (let start = 0; start < rows.length; start += PRINT_IMAGE_BATCH_SIZE) {
         const ids = rows.slice(start, start + PRINT_IMAGE_BATCH_SIZE).map((row) => row.id);
-        const isInline = { originalImageUrl: { startsWith: "data:" } };
+        const isStoredImage = {
+            OR: [
+                { originalImageUrl: { startsWith: "data:" } },
+                { originalImageUrl: { startsWith: "media:" } },
+            ],
+        };
         const [inline, external] = await Promise.all([
-            prisma.errorItem.findMany({ where: { id: { in: ids }, ...isInline }, select: { id: true } }),
+            prisma.errorItem.findMany({ where: { id: { in: ids }, ...isStoredImage }, select: { id: true } }),
             prisma.errorItem.findMany({
-                where: { id: { in: ids }, originalImageUrl: { not: "" }, NOT: isInline },
+                where: { id: { in: ids }, originalImageUrl: { not: "" }, NOT: isStoredImage },
                 select: { id: true, originalImageUrl: true },
             }),
         ]);
@@ -82,6 +139,8 @@ async function findPrintItems(args: Pick<Prisma.ErrorItemFindManyArgs, "where" |
     return rows.map(({ updatedAt, ...row }) => ({
         ...row,
         originalImageUrl: inlineIds.has(row.id) ? printImageUrl(row.id, updatedAt) : externalUrls.get(row.id) ?? "",
+        figureImage: toClientMediaUrl(row.figureImage),
+        figureUploadImage: toClientMediaUrl(row.figureUploadImage),
     }));
 }
 

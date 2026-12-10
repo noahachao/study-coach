@@ -3,8 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { badRequest, validationError, internalError } from "@/lib/api-errors";
 import { createLogger } from "@/lib/logger";
-import { DEFAULT_EXAM_PICK_RULE, EXAM_DIFFICULTIES, EXAM_LAST_RESULTS, EXAM_MODES, EXAM_PICK_RULES, EXAM_SCOPES, MAX_EXAM_QUESTIONS, createExamPaperFromSources } from "@/lib/exam/exam";
-import type { CreateExamPaperFromSourcesArgs } from "@/lib/exam/exam";
+import { DEFAULT_EXAM_PICK_RULE, EXAM_DIFFICULTIES, EXAM_LAST_RESULTS, EXAM_MODES, EXAM_PICK_RULES, EXAM_SCOPES, MAX_EXAM_QUESTIONS, createExamPaperFromSources, summarizePaperModes } from "@/lib/exam/exam";
+import type { CreateExamPaperFromSourcesArgs, ExamMode } from "@/lib/exam/exam";
 import { splitParallelSources } from "@/lib/exam/exam-parallel";
 import { DEFAULT_EXAM_SOURCE, getExamSourceProvider } from "@/lib/exam/exam-sources";
 import { parseQuestionIdEntries } from "@/lib/exam/exam-question-ids";
@@ -19,12 +19,23 @@ import { recordEvent } from "@/lib/telemetry/server";
 
 const logger = createLogger('api:exams');
 
+/** 试卷列表默认每页条数；分页避免一次加载全部历史试卷与逐题统计 */
+const DEFAULT_EXAM_LIST_PAGE_SIZE = 50;
+const MAX_EXAM_LIST_PAGE_SIZE = 1000;
+
+const listQuerySchema = z.object({
+    page: z.coerce.number().int().min(1).optional(),
+    pageSize: z.coerce.number().int().min(1).max(MAX_EXAM_LIST_PAGE_SIZE).optional(),
+});
+
 const createSchema = z.object({
     subjectIds: z.array(z.string().min(1)).min(1).max(50),
     tagNames: z.array(z.string().trim().min(1)).max(50).optional(),
     paperLevelIds: z.array(z.string().min(1)).max(20).optional(),
     // 宽松：数组元素为字符串即可，未知题型 key 由 buildSourceWhere 忽略
     questionTypes: z.array(z.string()).max(20).optional(),
+    /** 按错题/题库来源多选过滤（精确匹配，"__none__" 表示未设置来源） */
+    itemSources: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
     scope: z.enum(EXAM_SCOPES),
     count: z.number().int().min(1).max(MAX_EXAM_QUESTIONS),
     pickRule: z.enum(EXAM_PICK_RULES).default(DEFAULT_EXAM_PICK_RULE),
@@ -43,14 +54,30 @@ const createSchema = z.object({
 
 /**
  * GET /api/exams
- * 当前用户的试卷列表（按创建时间倒序）
+ * 当前用户的试卷列表（按创建时间倒序，分页返回）
  */
-export const GET = withUser(async (_req: Request, { user }: AuthenticatedContext) => {
+export const GET = withUser(async (req: Request, { user }: AuthenticatedContext) => {
     try {
-        const papers = await prisma.examPaper.findMany({
-            where: { userId: user.id },
-            orderBy: { createdAt: 'desc' },
-            select: {
+        const { searchParams } = new URL(req.url);
+        const parsedQuery = listQuerySchema.safeParse({
+            page: searchParams.get('page') ?? undefined,
+            pageSize: searchParams.get('pageSize') ?? undefined,
+        });
+        if (!parsedQuery.success) {
+            return badRequest('Invalid query parameters');
+        }
+        const page = parsedQuery.data.page ?? 1;
+        const pageSize = parsedQuery.data.pageSize ?? DEFAULT_EXAM_LIST_PAGE_SIZE;
+        const where = { userId: user.id };
+
+        const [total, papers] = await Promise.all([
+            prisma.examPaper.count({ where }),
+            prisma.examPaper.findMany({
+                where,
+                orderBy: { createdAt: 'desc' },
+                skip: (page - 1) * pageSize,
+                take: pageSize,
+                select: {
                 id: true,
                 title: true,
                 status: true,
@@ -60,17 +87,29 @@ export const GET = withUser(async (_req: Request, { user }: AuthenticatedContext
                 requestedCount: true,
                 resultsRecordedAt: true,
                 createdAt: true,
-                questions: { select: { status: true, _count: { select: { practiceRecords: true } } } },
-            },
-        });
+                    questions: { select: { status: true, mode: true, _count: { select: { practiceRecords: true } } } },
+                },
+            }),
+        ]);
 
-        return NextResponse.json(papers.map(({ questions, ...paper }) => ({
-            ...paper,
-            questionCount: questions.length,
-            readyCount: questions.filter((question) => question.status === 'ready').length,
-            // 只统计已生成题目中录入过结果的题数，与试卷详情的批改进度一致
-            gradedCount: questions.filter((question) => question.status === 'ready' && question._count.practiceRecords > 0).length,
-        })));
+        return NextResponse.json({
+            items: papers.map(({ questions, ...paper }) => {
+                const modeSummary = summarizePaperModes(questions, paper.mode as ExamMode);
+                return {
+                    ...paper,
+                    questionCount: questions.length,
+                    readyCount: questions.filter((question) => question.status === 'ready').length,
+                    // 只统计已生成题目中录入过结果的题数，与试卷详情的批改进度一致
+                    gradedCount: questions.filter((question) => question.status === 'ready' && question._count.practiceRecords > 0).length,
+                    originalCount: modeSummary.originalCount,
+                    generateCount: modeSummary.generateCount,
+                };
+            }),
+            total,
+            page,
+            pageSize,
+            totalPages: Math.ceil(total / pageSize),
+        });
     } catch (error) {
         logger.error({ error }, 'Error listing exam papers');
         return internalError("Failed to list exam papers", { error, scope: "api:exams" });
@@ -99,7 +138,7 @@ async function createExam(req: Request, { user }: AuthenticatedContext): Promise
         if (!parsed.success) {
             return validationError("Invalid exam options", parsed.error.issues);
         }
-        const { subjectIds, tagNames, paperLevelIds, questionTypes, scope, count, pickRule, difficulty, mode, language, lastResult, balanceByTag } = parsed.data;
+        const { subjectIds, tagNames, paperLevelIds, questionTypes, itemSources, scope, count, pickRule, difficulty, mode, language, lastResult, balanceByTag } = parsed.data;
         const parallel = parsed.data.parallel;
         // 指定题号模式：按题号数量出题，题数输入被忽略
         const idEntries = parsed.data.questionIds ? parseQuestionIdEntries(parsed.data.questionIds) : [];
@@ -144,6 +183,7 @@ async function createExam(req: Request, { user }: AuthenticatedContext): Promise
             tagNames,
             paperLevelIds,
             questionTypes,
+            itemSources,
             scope,
             count: idEntries.length > 0 ? idEntries.length : parallel ? count * 2 : count,
             pickRule,

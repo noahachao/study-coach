@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { PracticeResultPicker } from "@/components/practice-result-picker";
@@ -82,6 +82,7 @@ export function SubQuestionResultEditor({
     onGradeSub,
 }: SubQuestionResultEditorProps) {
     const { t } = useLanguage();
+    const idPrefix = useId();
     const [answers, setAnswers] = useState<Record<number, string>>({});
     const [gradingIndex, setGradingIndex] = useState<number | null>(null);
     const [gradeErrors, setGradeErrors] = useState<Record<number, string>>({});
@@ -156,12 +157,12 @@ export function SubQuestionResultEditor({
                         />
                         {showScore && (
                             <span className="inline-flex items-center gap-1.5">
-                                <label className="text-xs text-muted-foreground" htmlFor={`sub-score-${question.index}`}>
+                                <label className="text-xs text-muted-foreground" htmlFor={`${idPrefix}-sub-score-${question.index}`}>
                                     {t.subQuestionResults.score}
                                 </label>
                                 <Input
-                                    id={`sub-score-${question.index}`}
-                                    type="number"
+                                    id={`${idPrefix}-sub-score-${question.index}`}
+                                    type="number" inputMode="decimal"
                                     min={0}
                                     max={MAX_SUB_RESULT_SCORE}
                                     step={0.1}

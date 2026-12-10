@@ -17,8 +17,18 @@ export interface PaginatedResponse<T> {
     totalPages: number;
 }
 
-/** 今日待复习列表中的错题，附带复习计划 */
-export interface DueReviewItem extends ErrorItem {
+/** 今日待复习列表中的错题，附带复习计划；不含原图等大字段 */
+export interface DueReviewItem extends ErrorItemSummary {
+    subjectId?: string | null;
+    answerText?: string | null;
+    analysis?: string | null;
+    figureSvg?: string | null;
+    figureSource?: string | null;
+    figureScale?: number;
+    figureAlign?: string;
+    subQuestions?: string | null;
+    /** 是否有原图；原图内容走 /api/error-items/[id]/image 懒加载 */
+    hasOriginalImage?: boolean;
     /** 当前所在轮次（从 0 开始），等于末尾连续做对的次数 */
     reviewStage: number;
     nextReviewAt: string;
@@ -44,6 +54,8 @@ export interface AIModel {
     owned_by?: string;
     /** 模型列表反馈的思考能力；缺省时按模型名推断 */
     thinking?: boolean;
+    /** 模型支持的可选思考等级；缺省时按模型名推断 */
+    thinkingLevels?: ThinkingLevel[];
 }
 
 export interface ModelsResponse {
@@ -200,6 +212,7 @@ export interface UserProfile {
     themePreference?: string;
     /** 手机底部第 4 个入口：exams / review */
     mobileNavFourth?: 'exams' | 'review';
+    adminOwnNotebookEnabled?: boolean;
     questionDuplicateThreshold?: number;
     masteryThreshold?: number;
 }
@@ -210,11 +223,13 @@ export interface UpdateUserProfileRequest {
     questionDuplicateThreshold?: number;
     masteryThreshold?: number;
     mobileNavFourth?: 'exams' | 'review';
+    adminOwnNotebookEnabled?: boolean;
     name?: string;
     email?: string;
     educationStage?: string;
     enrollmentYear?: number;
     password?: string;
+    currentPassword?: string;
 }
 
 export interface OpenAIInstance {
@@ -242,6 +257,8 @@ export interface AppConfig extends VendorConfigs {
     /** AI 配图比对校正：重绘配图后把原图与结果并排交给 AI 比对并修正差异；默认关闭 */
     figureReview?: boolean;
     markedQuestionOnly?: boolean;
+    /** 学生端答案与解析默认折叠；管理员视角始终展开 */
+    collapseAnswersForStudents?: boolean;
     /** 管理员完成（或跳过）安装向导的时间，ISO 字符串；未设置时新安装会自动进入向导 */
     setupCompletedAt?: string;
     openai?: {
@@ -259,7 +276,7 @@ export interface AppConfig extends VendorConfigs {
         endpoint?: string;       // Azure 资源端点 (https://xxx.openai.azure.com)
         deploymentName?: string; // 部署名称
         apiVersion?: string;     // API 版本 (如 2024-02-15-preview)
-        model?: string;          // 显示用模型名 (如 gpt-4o)
+        model?: string;          // 显示用模型名 (如 gpt-6.2-sol)
         thinkingLevel?: ThinkingLevel;
     };
     anthropic?: {
@@ -280,6 +297,8 @@ export interface AppConfig extends VendorConfigs {
         analyze?: string;
         similar?: string;
         reanswer?: string;
+        /** 管理员对内置题型讲解规则的覆盖，键为规则 id；留空使用源码默认规则 */
+        teachingRules?: Record<string, { zh?: string; en?: string }>;
     };
     timeouts?: {
         analyze?: number; // 毫秒
@@ -412,6 +431,12 @@ export interface AdminUserStats {
     errorCount: number;
     practiceCount: number;
     notebookCount: number;
+    /** 近 7 天新增错题数 */
+    recentErrorCount: number;
+    /** 已掌握错题占比（0~100） */
+    masteryRate: number;
+    /** 待复习错题数（掌握状态为「待复习」） */
+    dueReviewCount: number;
 }
 
 export interface AdminUserDetail {
@@ -558,6 +583,10 @@ export interface ExamPaperSummary {
     readyCount: number;
     /** 已生成题目中录入过结果的题数（批改进度） */
     gradedCount: number;
+    /** 卷内原题直出题数（用于判断混合卷） */
+    originalCount?: number;
+    /** 卷内举一反三变式题数（用于判断混合卷） */
+    generateCount?: number;
     resultsRecordedAt: string | null;
     createdAt: string;
 }
@@ -569,6 +598,10 @@ export interface ExamQuestionDetail {
     /** 真题库来源题目 ID 快照；题库题目没有错题记录 */
     bankQuestionId?: string | null;
     sourceShortId: string;
+    /** 单题出题方式；缺省回退整卷 mode */
+    mode?: ExamMode | null;
+    /** 单题变式难度；原题为 null，变式缺省回退整卷 difficulty */
+    difficulty?: string | null;
     status: 'pending' | 'ready' | 'failed';
     questionText: string | null;
     answerText: string | null;
@@ -614,6 +647,33 @@ export interface ExamQuestionAttempt {
     subResults?: string | null;
     /** 本次作答的整题得分 */
     score?: number | null;
+    /** 人工录入的错因或 AI 批改评语 */
+    mistakeAnalysis?: string | null;
+    /** 本次作答的原文 */
+    wrongAnswerText?: string | null;
+}
+
+/** 试卷逐题 AI 批改的单题失败状态 */
+export interface ExamGradingFailure {
+    questionId: string;
+    code: string;
+    message?: string | null;
+}
+
+/** 试卷逐题 AI 批改的单题成功结果 */
+export interface ExamGradingSuccess {
+    questionId: string;
+    attemptId: string;
+    verdict: 'correct' | 'partial' | 'wrong';
+    scorePercent: number;
+    score: number | null;
+    comment: string;
+}
+
+export interface ExamGradingResponse {
+    graded: ExamGradingSuccess[];
+    failures: ExamGradingFailure[];
+    quotaCode: string | null;
 }
 
 /** 照片页中某道题的切图归属（图像随题目返回，避免详情响应重复整份图像） */

@@ -72,9 +72,41 @@ test('错题列表跳页、位置恢复与常用筛选视图', async ({ page, sc
 
     // 移动端高级筛选收进抽屉
     await page.setViewportSize({ width: 390, height: 844 });
+    // 手机端分页器仍可跳页，翻页按钮放大后保持可点；先清除上一步留下的筛选
+    await page.getByRole('button', { name: '清除筛选' }).click();
+    await expect(page.getByText(`共 ${ITEM_COUNT} 道错题`).last()).toBeVisible({ timeout: 15000 });
+    const mobileJump = page.locator('input[type="number"]').first();
+    await expect(mobileJump).toBeVisible();
+    expect(await mobileJump.getAttribute('inputMode')).toBe('numeric');
+    await mobileJump.fill('2');
+    await page.getByRole('button', { name: '跳转' }).click();
+    await expect(page.getByText(`显示第 19-36 条，共 ${ITEM_COUNT} 条`)).toBeVisible();
+    await expect(page.getByText(`${marker} 题目 18`)).toBeVisible();
+    await expect(page.getByText('2 / 6')).toBeVisible();
+
+    // 手机端工具栏只保留搜索、筛选与更多；桌面次要操作隐藏
+    await expect(page.getByRole('button', { name: '常用筛选' })).toBeHidden();
+    await expect(page.getByRole('button', { name: /打印/ })).toBeHidden();
+
+    // 搜索框提供一键清空，清空后提交并恢复全量
+    await search.fill(`${marker} 题目 1`);
+    await page.getByRole('button', { name: '清空搜索' }).click();
+    await expect(search).toHaveValue('');
+    await expect(page.getByText(`共 ${ITEM_COUNT} 道错题`).last()).toBeVisible({ timeout: 15000 });
+
+    await page.getByRole('button', { name: '更多' }).click();
+    await expect(page.getByRole('menuitem', { name: /打印/ })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: '多选' })).toBeVisible();
+    await page.keyboard.press('Escape');
+
     await page.getByRole('button', { name: '筛选条件' }).click();
     const mobileSheet = page.getByRole('dialog');
     await expect(mobileSheet.getByRole('heading', { name: '筛选条件' })).toBeVisible();
+    await mobileSheet.getByRole('button', { name: '清除筛选' }).click();
+    await expect(mobileSheet).not.toBeVisible();
+    await expect(page.getByText(`共 ${ITEM_COUNT} 道错题`).last()).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: '筛选条件' }).click();
+    await expect(mobileSheet).toBeVisible();
     await mobileSheet.getByRole('button', { name: '查看结果' }).click();
     await expect(mobileSheet).not.toBeVisible();
 });

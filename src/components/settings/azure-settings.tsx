@@ -24,6 +24,7 @@ export function AzureSettings({ value, onChange }: AzureSettingsProps) {
     const docs = getProviderDocs("azure");
     const update = (key: keyof AzureConfig, next: string) => onChange({ ...value, [key]: next });
     const updateThinkingLevel = (level: ThinkingLevel | undefined) => onChange({ ...value, thinkingLevel: level });
+    const thinkingCapability = resolveThinkingCapability('azure', value?.model || value?.deploymentName || '');
     const required = (field?: string) => !field?.trim() ? 'border-destructive' : '';
 
     return (
@@ -42,7 +43,7 @@ export function AzureSettings({ value, onChange }: AzureSettingsProps) {
                 <Input
                     value={value?.deploymentName || ''}
                     onChange={(e) => update('deploymentName', e.target.value)}
-                    placeholder={t.settings?.ai?.azureDeploymentPlaceholder || "gpt-4o-deployment"}
+                    placeholder={t.settings?.ai?.azureDeploymentPlaceholder || "gpt-6.2-sol-deployment"}
                     className={required(value?.deploymentName)}
                 />
             </div>
@@ -68,13 +69,14 @@ export function AzureSettings({ value, onChange }: AzureSettingsProps) {
                 <Input
                     value={value?.model || ''}
                     onChange={(e) => update('model', e.target.value)}
-                    placeholder="gpt-4o"
+                    placeholder="gpt-6.2-sol"
                 />
             </div>
             <ThinkingLevelSelector
                 value={value?.thinkingLevel}
                 onChange={updateThinkingLevel}
-                supported={resolveThinkingCapability('azure', value?.model || value?.deploymentName || '').supported}
+                supported={thinkingCapability.supported}
+                levels={thinkingCapability.levels}
             />
         </div>
     );

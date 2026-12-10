@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     prisma: undefined as PrismaClient | undefined,
     session: null as null | { user: { id: string; email: string; role: string }; expires: string },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    scheduleMasteryEvaluation: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({ get prisma() { return mocks.prisma; } }));
@@ -23,7 +24,7 @@ vi.mock('@/lib/config', () => ({ getAppTimeZone: () => 'Asia/Shanghai' }));
 vi.mock('@/lib/mastery', () => ({
     PRACTICE_RESULTS: ['correct', 'wrong', 'not_attempted'],
     getMasteryThreshold: vi.fn(async () => 50),
-    scheduleMasteryEvaluation: vi.fn(),
+    scheduleMasteryEvaluation: mocks.scheduleMasteryEvaluation,
 }));
 
 import { GET as LIST_NOTEBOOKS } from '@/app/api/notebooks/route';
@@ -32,12 +33,18 @@ import { GET as LIST_SHARES, POST as INVITE, PATCH as UPDATE_ROLE, DELETE as REM
 import { GET as LIST_INVITATIONS, POST as RESPOND_INVITATION } from '@/app/api/notebooks/invitations/route';
 import { GET as LIST_ITEMS } from '@/app/api/error-items/list/route';
 import { GET as GET_ITEM, PUT as UPDATE_ITEM } from '@/app/api/error-items/[id]/route';
+import { DELETE as DELETE_ITEM } from '@/app/api/error-items/[id]/delete/route';
 import { POST as BATCH_DELETE } from '@/app/api/error-items/batch-delete/route';
 import { POST as CREATE_EXAM } from '@/app/api/exams/route';
 import { GET as REVIEW_DUE } from '@/app/api/review/due/route';
 import { POST as RECORD_PRACTICE } from '@/app/api/practice/record/route';
+import { PATCH as PATCH_PRACTICE_RECORD, DELETE as DELETE_PRACTICE_RECORD } from '@/app/api/practice/record/[id]/route';
+import { POST as RECORD_EXAM_RESULTS } from '@/app/api/exams/[id]/results/route';
+import { GET as GENERATE_PRACTICE_GET, POST as GENERATE_PRACTICE_POST } from '@/app/api/practice/generate/route';
 import { GET as ANALYTICS } from '@/app/api/analytics/route';
 import { GET as PRACTICE_STATS } from '@/app/api/stats/practice/route';
+import { DELETE as CLEAR_ITEMS } from '@/app/api/error-items/clear/route';
+import { DELETE as CLEAR_PRACTICE_STATS } from '@/app/api/stats/practice/clear/route';
 
 let database: PrismaClient;
 let directory: string;
@@ -47,6 +54,9 @@ let carol: { id: string; email: string };
 
 const signInAs = (user: { id: string; email: string }) => {
     mocks.session = { user: { id: user.id, email: user.email, role: 'user' }, expires: '2099-01-01' };
+};
+const signInAsAdmin = (user: { id: string; email: string }) => {
+    mocks.session = { user: { id: user.id, email: user.email, role: 'admin' }, expires: '2099-01-01' };
 };
 const json = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -123,8 +133,10 @@ describe('错题本共享', () => {
         const notebooks = await (await LIST_NOTEBOOKS(new Request('http://localhost/api/notebooks'))).json();
         expect(notebooks).toContainEqual(expect.objectContaining({ id: notebook.id, role: 'read' }));
 
-        // 只读成员可读详情，但不能修改
-        expect((await GET_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).status).toBe(200);
+        // 只读成员可读详情（附带角色供前端隐藏写入口），但不能修改
+        const detail = await GET_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id));
+        expect(detail.status).toBe(200);
+        expect(await detail.json()).toMatchObject({ id: item.id, role: 'read', canWrite: false });
         const denied = await UPDATE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`, json({ questionText: '改题' })), params(item.id));
         expect(denied.status).toBe(403);
 
@@ -136,6 +148,7 @@ describe('错题本共享', () => {
         const updated = await UPDATE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`, json({ questionText: '成员改题' })), params(item.id));
         expect(updated.status).toBe(200);
         expect((await database.errorItem.findUnique({ where: { id: item.id } }))?.questionText).toBe('成员改题');
+        expect(await (await GET_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).json()).toMatchObject({ role: 'edit', canWrite: true });
 
         // 只读成员批量删除不生效
         signInAs(alice);
@@ -154,6 +167,66 @@ describe('错题本共享', () => {
         expect((await GET_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).status).toBe(403);
         const afterRemoval = await (await LIST_ITEMS(new Request('http://localhost/api/error-items/list'))).json();
         expect(afterRemoval.items).toHaveLength(0);
+    });
+
+    it('成员录入的题在移除共享后归错题本所有，清空只删除自有错题本', async () => {
+        const { notebook, item } = await seedNotebook(alice.id);
+        signInAs(alice);
+        const invited = await (await INVITE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares`, json({ email: bob.email, role: 'edit' })), params(notebook.id))).json();
+        signInAs(bob);
+        await RESPOND_INVITATION(new Request('http://localhost/api/notebooks/invitations', json({ shareId: invited.id, action: 'accept' })));
+
+        // 可编辑成员在他人错题本录入题目
+        const memberItem = await database.errorItem.create({
+            data: {
+                userId: bob.id, subjectId: notebook.id, questionText: 'Bob 在 Alice 本录入',
+                originalImageUrl: 'data:image/png;base64,AA==',
+            },
+        });
+        expect((await GET_ITEM(new Request(`http://localhost/api/error-items/${memberItem.id}`), params(memberItem.id))).status).toBe(200);
+        expect((await (await LIST_ITEMS(new Request('http://localhost/api/error-items/list'))).json()).items)
+            .toContainEqual(expect.objectContaining({ id: memberItem.id }));
+
+        // 所有者移除成员后，成员录入的题不再归其所有
+        signInAs(alice);
+        const removed = await REMOVE_SHARE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares?shareId=${invited.id}`), params(notebook.id));
+        expect(removed.status).toBe(200);
+        signInAs(bob);
+        expect((await GET_ITEM(new Request(`http://localhost/api/error-items/${memberItem.id}`), params(memberItem.id))).status).toBe(403);
+        expect((await UPDATE_ITEM(new Request(`http://localhost/api/error-items/${memberItem.id}`, json({ questionText: '前成员改题' })), params(memberItem.id))).status).toBe(403);
+        expect((await (await LIST_ITEMS(new Request('http://localhost/api/error-items/list'))).json()).items).toHaveLength(0);
+        expect((await (await ANALYTICS(new Request('http://localhost/api/analytics'))).json()).totalErrors).toBe(0);
+
+        // 所有者仍能看到成员录入的题
+        signInAs(alice);
+        expect((await (await LIST_ITEMS(new Request('http://localhost/api/error-items/list'))).json()).items.map((row: { id: string }) => row.id))
+            .toEqual(expect.arrayContaining([item.id, memberItem.id]));
+
+        // 前成员清空数据：删除自己的无错题本旧题与自有错题本题目，不动他人错题本中的题
+        const bobNotebook = await database.subject.create({
+            data: { userId: bob.id, name: 'Bob 数学', stage: 'junior_high', subjectKey: 'math' },
+        });
+        const bobLegacy = await database.errorItem.create({
+            data: { userId: bob.id, subjectId: null, questionText: 'Bob 旧题', originalImageUrl: 'data:image/png;base64,AA==' },
+        });
+        const bobOwnItem = await database.errorItem.create({
+            data: { userId: bob.id, subjectId: bobNotebook.id, questionText: 'Bob 自有题', originalImageUrl: 'data:image/png;base64,AA==' },
+        });
+        signInAs(bob);
+        expect((await CLEAR_ITEMS()).status).toBe(200);
+        expect(await database.errorItem.findUnique({ where: { id: bobLegacy.id } })).toBeNull();
+        expect(await database.errorItem.findUnique({ where: { id: bobOwnItem.id } })).toBeNull();
+        expect(await database.errorItem.findUnique({ where: { id: memberItem.id } })).not.toBeNull();
+
+        // 所有者清空时删除自有错题本中的全部题目（含成员录入），不影响他人的自有错题本
+        const bobOwnAfterClear = await database.errorItem.create({
+            data: { userId: bob.id, subjectId: bobNotebook.id, questionText: 'Bob 清空后新增', originalImageUrl: 'data:image/png;base64,AA==' },
+        });
+        signInAs(alice);
+        expect((await CLEAR_ITEMS()).status).toBe(200);
+        expect(await database.errorItem.findUnique({ where: { id: item.id } })).toBeNull();
+        expect(await database.errorItem.findUnique({ where: { id: memberItem.id } })).toBeNull();
+        expect(await database.errorItem.findUnique({ where: { id: bobOwnAfterClear.id } })).not.toBeNull();
     });
 
     it('非成员访问返回 403，其他用户列表保持隔离', async () => {
@@ -201,6 +274,83 @@ describe('错题本共享', () => {
         expect(members.shares).toContainEqual(expect.objectContaining({ memberId: bob.id, status: 'active', memberName: 'Bob' }));
     });
 
+    it('练习生成接口按错题本角色判断：只读成员可访问，被移除后返回 404', async () => {
+        const { notebook, item } = await seedNotebook(alice.id);
+        signInAs(alice);
+        const invited = await (await INVITE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares`, json({ email: bob.email, role: 'read' })), params(notebook.id))).json();
+        signInAs(bob);
+        await RESPOND_INVITATION(new Request('http://localhost/api/notebooks/invitations', json({ shareId: invited.id, action: 'accept' })));
+
+        // 只读成员可读取暂存题并进入生成流程（题库为空时返回 BANK_NO_MATCH 而非 404）
+        const read = await GENERATE_PRACTICE_GET(new Request(`http://localhost/api/practice/generate?errorItemId=${item.id}`));
+        expect(read.status).toBe(200);
+        const generated = await GENERATE_PRACTICE_POST(new Request('http://localhost/api/practice/generate', json({ errorItemId: item.id, source: 'bank' })));
+        expect(generated.status).toBe(400);
+        expect(await generated.json()).toMatchObject({ message: 'BANK_NO_MATCH' });
+
+        signInAs(alice);
+        const removed = await REMOVE_SHARE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares?shareId=${invited.id}`), params(notebook.id));
+        expect(removed.status).toBe(200);
+        signInAs(bob);
+        expect((await GENERATE_PRACTICE_GET(new Request(`http://localhost/api/practice/generate?errorItemId=${item.id}`))).status).toBe(404);
+        expect((await GENERATE_PRACTICE_POST(new Request('http://localhost/api/practice/generate', json({ errorItemId: item.id, source: 'bank' })))).status).toBe(404);
+    });
+
+    it('只读与被移除成员改删练习记录、试卷录分不触发掌握度评估', async () => {
+        const { notebook, item } = await seedNotebook(alice.id);
+        signInAs(alice);
+        const invited = await (await INVITE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares`, json({ email: bob.email, role: 'read' })), params(notebook.id))).json();
+        signInAs(bob);
+        await RESPOND_INVITATION(new Request('http://localhost/api/notebooks/invitations', json({ shareId: invited.id, action: 'accept' })));
+
+        const masteryFields = { masteryProbability: true, masteryLevel: true, masterySource: true, masteryReason: true, masteryEvaluatedAt: true } as const;
+        const masteryBefore = await database.errorItem.findUnique({ where: { id: item.id }, select: masteryFields });
+
+        // 只读成员录入并人工修正自己的练习记录：记录可写，但错题掌握度不被评估
+        const recorded = await RECORD_PRACTICE(new Request('http://localhost/api/practice/record', json({
+            errorItemId: item.id, result: 'wrong', source: 'practice',
+        })));
+        expect(recorded.status).toBe(200);
+        const record = await database.practiceRecord.findFirstOrThrow({ where: { errorItemId: item.id, userId: bob.id }, select: { id: true } });
+        mocks.scheduleMasteryEvaluation.mockClear();
+        const patched = await PATCH_PRACTICE_RECORD(new Request(`http://localhost/api/practice/record/${record.id}`, {
+            method: 'PATCH', body: JSON.stringify({ result: 'correct' }), headers: { 'Content-Type': 'application/json' },
+        }), params(record.id));
+        expect(patched.status).toBe(200);
+        expect(mocks.scheduleMasteryEvaluation).not.toHaveBeenCalled();
+
+        // 只读成员组卷后，被移除再录分：录分写入自己的试卷记录，但不触发所有者错题评估
+        const created = await CREATE_EXAM(new Request('http://localhost/api/exams', json({
+            subjectIds: [notebook.id], scope: 'all', count: 1, mode: 'original',
+        })));
+        expect(created.status).toBe(201);
+        const paper: { id: string } = await created.json();
+        const question = await database.examQuestion.findFirstOrThrow({ where: { paperId: paper.id }, select: { id: true } });
+
+        signInAs(alice);
+        const removed = await REMOVE_SHARE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares?shareId=${invited.id}`), params(notebook.id));
+        expect(removed.status).toBe(200);
+        signInAs(bob);
+        mocks.scheduleMasteryEvaluation.mockClear();
+        const results = await RECORD_EXAM_RESULTS(new Request(`http://localhost/api/exams/${paper.id}/results`, json({
+            results: [{ questionId: question.id, result: 'correct' }],
+        })), params(paper.id));
+        expect(results.status).toBe(200);
+        expect(mocks.scheduleMasteryEvaluation).not.toHaveBeenCalled();
+
+        // 被移除成员仍可改删自己的历史练习记录，但不触发掌握度评估
+        const patchedAfterRemoval = await PATCH_PRACTICE_RECORD(new Request(`http://localhost/api/practice/record/${record.id}`, {
+            method: 'PATCH', body: JSON.stringify({ result: 'wrong' }), headers: { 'Content-Type': 'application/json' },
+        }), params(record.id));
+        expect(patchedAfterRemoval.status).toBe(200);
+        expect(mocks.scheduleMasteryEvaluation).not.toHaveBeenCalled();
+        const deleted = await DELETE_PRACTICE_RECORD(new Request(`http://localhost/api/practice/record/${record.id}`), params(record.id));
+        expect(deleted.status).toBe(200);
+        expect(mocks.scheduleMasteryEvaluation).not.toHaveBeenCalled();
+
+        expect(await database.errorItem.findUnique({ where: { id: item.id }, select: masteryFields })).toEqual(masteryBefore);
+    });
+
     it('共享错题本可用于组卷、复习、练习与统计，并发编辑返回冲突', async () => {
         const { notebook, item } = await seedNotebook(alice.id);
         signInAs(alice);
@@ -226,12 +376,16 @@ describe('错题本共享', () => {
         expect(due.items.map((row: { id: string }) => row.id)).toContain(item.id);
 
         // 只读成员可记录自己的作答，记录归属成员而非所有者
+        const masteryFields = { masteryProbability: true, masteryLevel: true, masterySource: true, masteryReason: true, masteryEvaluatedAt: true } as const;
+        const masteryBefore = await database.errorItem.findUnique({ where: { id: item.id }, select: masteryFields });
         const recorded = await RECORD_PRACTICE(new Request('http://localhost/api/practice/record', json({
             errorItemId: item.id, result: 'correct', source: 'review',
         })));
         expect(recorded.status).toBe(200);
         const record = await database.practiceRecord.findFirst({ where: { errorItemId: item.id } });
         expect(record).toMatchObject({ userId: bob.id, errorItemId: item.id, result: 'correct' });
+        // 只读成员不改写所有者的掌握度
+        expect(await database.errorItem.findUnique({ where: { id: item.id }, select: masteryFields })).toEqual(masteryBefore);
 
         // 统计可按共享错题本筛选，且不串入他人的私有错题本
         const analytics = await (await ANALYTICS(new Request(`http://localhost/api/analytics?subjectId=${notebook.id}`))).json();
@@ -243,6 +397,13 @@ describe('错题本共享', () => {
         signInAs(alice);
         await UPDATE_ROLE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares`, json({ shareId: invited.id, role: 'edit' })), params(notebook.id));
         signInAs(bob);
+        // 可编辑成员的复习作答仍更新错题掌握度
+        expect((await RECORD_PRACTICE(new Request('http://localhost/api/practice/record', json({
+            errorItemId: item.id, result: 'correct', source: 'review',
+        })))).status).toBe(200);
+        expect(await database.errorItem.findUnique({
+            where: { id: item.id }, select: { masteryProbability: true, masteryLevel: true },
+        })).toMatchObject({ masteryProbability: 1, masteryLevel: 2 });
         const stale = await (await GET_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).json();
         signInAs(alice);
         expect((await UPDATE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`, json({ questionText: '所有者改题' })), params(item.id))).status).toBe(200);
@@ -256,5 +417,102 @@ describe('错题本共享', () => {
             questionText: '成员新版改题', expectedUpdatedAt: current.updatedAt,
         })), params(item.id));
         expect(saved.status).toBe(200);
+    });
+
+    it('同一 expectedUpdatedAt 并发提交时仅一条成功，另一条返回 409', async () => {
+        const { item } = await seedNotebook(alice.id);
+        signInAs(alice);
+        const before = await database.errorItem.findUnique({
+            where: { id: item.id },
+            select: { updatedAt: true },
+        });
+        const expectedUpdatedAt = before!.updatedAt.toISOString();
+        const update = (questionText: string) => UPDATE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`, json({
+            questionText, expectedUpdatedAt,
+        })), params(item.id));
+
+        const [first, second] = await Promise.all([update('并发提交 A'), update('并发提交 B')]);
+        const statuses = [first.status, second.status].sort((a, b) => a - b);
+        expect(statuses).toEqual([200, 409]);
+        const conflictBody = await (first.status === 409 ? first : second).json();
+        expect(conflictBody.message).toBe('ITEM_UPDATED_BY_OTHER');
+        const stored = await database.errorItem.findUnique({ where: { id: item.id }, select: { questionText: true } });
+        expect(['并发提交 A', '并发提交 B']).toContain(stored?.questionText);
+    });
+
+    it('清空练习历史时重置无剩余记录的错题并重新评估仍有记录的共享错题', async () => {
+        const { notebook, item } = await seedNotebook(alice.id);
+        const sharedItem = await database.errorItem.create({
+            data: {
+                userId: alice.id,
+                subjectId: notebook.id,
+                questionText: '仍有成员记录的共享题',
+                shortId: 'clear6',
+                originalImageUrl: 'data:image/png;base64,AA==',
+            },
+        });
+        await database.practiceRecord.createMany({
+            data: [
+                { userId: alice.id, errorItemId: item.id, result: 'correct' },
+                { userId: bob.id, errorItemId: item.id, result: 'correct' },
+                { userId: alice.id, errorItemId: sharedItem.id, result: 'wrong' },
+            ],
+        });
+        await database.errorItem.updateMany({
+            where: { id: { in: [item.id, sharedItem.id] } },
+            data: { masteryLevel: 2, masteryProbability: 1, masteryReason: '已掌握', masterySource: 'rule' },
+        });
+
+        signInAs(alice);
+        const response = await CLEAR_PRACTICE_STATS();
+        const body = await response.json();
+
+        expect(response.status).toBe(200);
+        expect(body.count).toBe(2);
+        // 共享题仍有 Bob 的记录：只重置 alice 独占的题，共享题交给后台重新评估
+        expect(body.masteryResetCount).toBe(1);
+        expect(mocks.scheduleMasteryEvaluation).toHaveBeenCalledWith([item.id]);
+        expect(await database.practiceRecord.findMany({ where: { userId: alice.id } })).toHaveLength(0);
+        expect(await database.practiceRecord.findMany({ where: { userId: bob.id } })).toHaveLength(1);
+        expect(await database.errorItem.findUnique({
+            where: { id: sharedItem.id },
+            select: { masteryLevel: true, masteryProbability: true, masteryReason: true, masterySource: true, masteryEvaluatedAt: true },
+        })).toEqual({ masteryLevel: 0, masteryProbability: null, masteryReason: null, masterySource: null, masteryEvaluatedAt: null });
+        expect(await database.errorItem.findUnique({
+            where: { id: item.id },
+            select: { masteryLevel: true, masteryProbability: true, masteryReason: true, masterySource: true },
+        })).toMatchObject({ masteryLevel: 2, masteryProbability: 1, masteryReason: '已掌握', masterySource: 'rule' });
+    });
+
+    it('共享 edit 成员可编辑但不可删除，所有者与管理员可删除', async () => {
+        const { notebook, item } = await seedNotebook(alice.id);
+        signInAs(alice);
+        const invited = await (await INVITE(new Request(`http://localhost/api/notebooks/${notebook.id}/shares`, json({ email: bob.email, role: 'edit' })), params(notebook.id))).json();
+        signInAs(bob);
+        await RESPOND_INVITATION(new Request('http://localhost/api/notebooks/invitations', json({ shareId: invited.id, action: 'accept' })));
+
+        // edit 成员可写，但单题与批量删除均只删自己的题：共享题被拒绝
+        expect((await UPDATE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`, json({ questionText: '成员编辑' })), params(item.id))).status).toBe(200);
+        expect((await DELETE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).status).toBe(403);
+        const batch = await (await BATCH_DELETE(new Request('http://localhost/api/error-items/batch-delete', json({ ids: [item.id] })))).json();
+        expect(batch).toMatchObject({ deleted: 0, failed: [item.id] });
+
+        signInAs(alice);
+        expect((await DELETE_ITEM(new Request(`http://localhost/api/error-items/${item.id}`), params(item.id))).status).toBe(200);
+
+        // 管理员可删除其他用户的错题、错题本与批量选中项
+        const { notebook: adminNotebook, item: adminItem } = await seedNotebook(alice.id, '管理员测试本');
+        await database.user.update({ where: { id: carol.id }, data: { role: 'admin' } });
+        signInAsAdmin(carol);
+        expect((await DELETE_ITEM(new Request(`http://localhost/api/error-items/${adminItem.id}`), params(adminItem.id))).status).toBe(200);
+        const emptyNotebook = await database.subject.create({
+            data: { userId: alice.id, name: '空本', stage: 'junior_high', subjectKey: 'math' },
+        });
+        expect((await DELETE_NOTEBOOK(new Request(`http://localhost/api/notebooks/${emptyNotebook.id}`), params(emptyNotebook.id))).status).toBe(200);
+        const adminBatchItem = await database.errorItem.create({
+            data: { userId: alice.id, subjectId: adminNotebook.id, questionText: '批量删除题', shortId: 'del6', originalImageUrl: 'data:image/png;base64,AA==' },
+        });
+        const adminBatch = await (await BATCH_DELETE(new Request('http://localhost/api/error-items/batch-delete', json({ ids: [adminBatchItem.id] })))).json();
+        expect(adminBatch).toMatchObject({ deleted: 1, failed: [] });
     });
 });
