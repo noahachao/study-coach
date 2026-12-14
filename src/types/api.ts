@@ -93,6 +93,8 @@ export interface Notebook {
     shares?: NotebookShareEntry[];
     /** 共享成员自己的关系 ID，用于退出共享；所有者没有 */
     shareId?: string;
+    /** 当前错题本今日待复习题数 */
+    dueReviewCount?: number;
     _count?: {
         errorItems: number;
     };
@@ -259,6 +261,7 @@ export interface AppConfig extends VendorConfigs {
     markedQuestionOnly?: boolean;
     /** 学生端答案与解析默认折叠；管理员视角始终展开 */
     collapseAnswersForStudents?: boolean;
+    studentFocusMode?: boolean;
     /** 管理员完成（或跳过）安装向导的时间，ISO 字符串；未设置时新安装会自动进入向导 */
     setupCompletedAt?: string;
     openai?: {
@@ -290,8 +293,11 @@ export interface AppConfig extends VendorConfigs {
     /** 渠道分工：识别与文本分析可分开使用不同渠道，额度用完时改用备用渠道 */
     routing?: {
         vision?: AiProviderId | '';
+        visionModel?: string;
         text?: AiProviderId | '';
+        textModel?: string;
         fallback?: AiProviderId | '';
+        fallbackModel?: string;
     };
     prompts?: {
         analyze?: string;
@@ -399,7 +405,7 @@ export interface AdminUser extends UserProfile {
     /** 今日发起的 AI 调用次数 */
     aiUsageToday: number;
     /** 今日 AI 补全消耗的输入、输出 token（含后台掌握概率评估） */
-    aiTokensToday: { input: number; output: number };
+    aiTokensToday: { input: number; cached?: number; output: number };
 }
 
 export interface AdminDashboardData {

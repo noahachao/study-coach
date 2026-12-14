@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -18,8 +18,10 @@ import { WeChatShareGuide } from "@/components/wechat-share-guide";
 import { Button } from "@/components/ui/button";
 import { useAdminViewAs } from "@/contexts/AdminViewAsContext";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useMobileHeaderSlot } from "@/contexts/MobileHeaderContext";
 import { useNavigationPreferences } from "@/contexts/NavigationPreferencesContext";
-import { APP_BRAND, getStudyCoachMobileNavItems, NAV_ITEMS, isBarePath } from "@/lib/app-navigation";
+import { watchViewAsChanges } from "@/lib/admin-view-as";
+import { APP_BRAND, COMPACT_NAV_ITEMS, getStudyCoachMobileNavItems, NAV_ITEMS, isBarePath } from "@/lib/app-navigation";
 import { useEulaGate } from "@/lib/hooks/use-eula-gate";
 import { useAccountCapabilities } from "@/lib/hooks/use-account-capabilities";
 import { usePageTelemetry } from "@/lib/hooks/use-page-telemetry";
@@ -29,22 +31,33 @@ import { shareCurrentPage } from "@/lib/share-page";
 import type { ManualCopySharePayload, WeChatShareGuidePayload } from "@/lib/share-page";
 import { cn } from "@/lib/utils";
 
-const BANK_NAV_ITEMS = NAV_ITEMS.filter((item) => item.key === "banks");
-
 /** 全局导航外壳：桌面端顶部导航栏，移动端顶部标题栏 + 底部标签栏 */
 export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname() || "/";
     const { t } = useLanguage();
-    const { fourth, adminOwnNotebookEnabled } = useNavigationPreferences();
+    const { adminOwnNotebookEnabled } = useNavigationPreferences();
+    const { setSlot: setMobileHeaderSlot } = useMobileHeaderSlot();
     const { viewingAs } = useAdminViewAs();
     const [weChatGuide, setWeChatGuide] = useState<WeChatShareGuidePayload | null>(null);
     const [manualShare, setManualShare] = useState<ManualCopySharePayload | null>(null);
     const { data: session, status } = useSession();
     const { capabilities } = useAccountCapabilities();
     const isAdmin = session?.user?.role === "admin";
-    const showOwnNotebookNav = !isAdmin || !!viewingAs || adminOwnNotebookEnabled !== false;
-    const desktopNavItems = showOwnNotebookNav ? NAV_ITEMS : BANK_NAV_ITEMS;
-    const mobileNavItems = showOwnNotebookNav ? getStudyCoachMobileNavItems(fourth) : BANK_NAV_ITEMS;
+    const delegation = isAdmin ? undefined : capabilities.viewAs;
+    useEffect(() => {
+        if (isAdmin || delegation) return watchViewAsChanges();
+    }, [isAdmin, delegation]);
+    const isViewingOther = isAdmin ? Boolean(viewingAs) : Boolean(delegation?.target);
+    const ownNotebookDisabled = isAdmin
+        ? adminOwnNotebookEnabled !== true
+        : Boolean(delegation && capabilities.hideOwnNotebook);
+    const showOwnNotebookNav = isViewingOther || !ownNotebookDisabled;
+    // 真题库入口仅对管理员或家长（受托查看）账号开放，学生账号不显示
+    const canAccessBanks = isAdmin || Boolean(delegation);
+    const filterNavItems = <T extends { key: string }>(items: T[]) =>
+        canAccessBanks ? items : items.filter((item) => item.key !== "banks");
+    const desktopNavItems = showOwnNotebookNav ? filterNavItems(NAV_ITEMS) : COMPACT_NAV_ITEMS;
+    const mobileNavItems = showOwnNotebookNav ? filterNavItems(getStudyCoachMobileNavItems()) : COMPACT_NAV_ITEMS;
     const extraNavItems = showOwnNotebookNav ? getExtraNavItems(capabilities) : [];
     const isBare = isBarePath(pathname);
     useSetupRedirect(isAdmin && !isBare);
@@ -64,14 +77,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return (
         <div className="min-h-screen">
             <header className="sticky top-0 z-40 border-b bg-card/80 backdrop-blur-md supports-[backdrop-filter]:bg-card/70 print:hidden">
-                <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 md:h-16 md:px-8">
-                    <Link href={showOwnNotebookNav ? "/" : "/banks"} className="flex shrink-0 items-center gap-2">
+                <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:px-4 md:h-16 md:gap-3 md:px-8">
+                    <Link href="/" className="flex shrink-0 items-center gap-2">
                         <Image src={APP_BRAND.iconSrc} alt="" width={32} height={32} className="rounded-lg" priority unoptimized />
                         {/* 中小屏只显示图标，给导航与「识别任务」入口留出位置 */}
                         <span className="hidden text-base font-semibold tracking-tight lg:inline">{t.pageTitle.base}</span>
                     </Link>
 
                     {showOwnNotebookNav && <ImportTasksIndicator className="shrink-0" />}
+
+                    {/* 手机端中间插槽：错题本详情页将当前错题本名称与「更多」菜单放入顶栏 */}
+                    <div ref={setMobileHeaderSlot} className="flex min-w-0 flex-1 items-center justify-end gap-1 md:hidden" />
 
                     <nav className="min-w-0 flex-1 overflow-x-auto hidden items-center gap-1 md:flex lg:ml-1">
                         {desktopNavItems.map((item) => {
@@ -118,8 +134,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </nav>
 
                     <div className="ml-auto flex items-center gap-1">
-                        {isAdmin ? (
-                            <AdminAccountSwitcher userName={userName} userEmail={session?.user?.email ?? undefined} />
+                        {isAdmin || delegation ? (
+                            <AdminAccountSwitcher delegation={delegation} userName={userName} userEmail={session?.user?.email ?? undefined} />
                         ) : userName && (
                             <span className="mr-2 hidden max-w-40 items-center gap-2 truncate text-sm text-muted-foreground xl:flex">
                                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
@@ -137,12 +153,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             </Link>
                         )}
                         <AppShellHeaderExtension capabilities={capabilities} />
-                        <ThemeToggle />
+                        <div className="hidden md:inline-flex">
+                            <ThemeToggle />
+                        </div>
                         <SettingsDialog />
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="rounded-full text-foreground"
+                            className="hidden rounded-full text-foreground md:inline-flex"
                             onClick={() => void shareCurrentPage({
                                 fallbackTitle: t.app.title,
                                 copiedMessage: t.app.shareCopied,
@@ -161,7 +179,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
             </header>
             <TelemetryNoticeBanner enabled={isAdmin && status === "authenticated" && !eulaGate.pending} />
-            <AdminViewAsBanner />
+            <AdminViewAsBanner delegation={delegation} />
 
             <div className="pb-mobile-nav md:pb-0">{children}</div>
             {gate}

@@ -33,11 +33,14 @@ const openaiResponsesSchema = z.object({
     thinkingLevel: thinkingLevelSchema.optional(),
 });
 
-/** 渠道分工：空字符串表示跟随默认渠道，其余必须为内置渠道 */
+/** 渠道分工：空字符串表示跟随默认渠道，其余必须为内置渠道；各角色可单独覆盖模型 */
 const routingSchema = z.object({
     vision: z.union([z.literal(''), z.enum(AI_PROVIDER_IDS)]).optional(),
+    visionModel: z.string().trim().max(200).optional(),
     text: z.union([z.literal(''), z.enum(AI_PROVIDER_IDS)]).optional(),
+    textModel: z.string().trim().max(200).optional(),
     fallback: z.union([z.literal(''), z.enum(AI_PROVIDER_IDS)]).optional(),
+    fallbackModel: z.string().trim().max(200).optional(),
 });
 
 const cloudTtsSchema = z.object({
@@ -85,6 +88,7 @@ const SETTINGS_FIELDS = new Set<string>([
     'figureReview',
     'collapseAnswersForStudents',
     'markedQuestionOnly',
+    'studentFocusMode',
     'setupCompletedAt',
     'openai',
     'gemini',
@@ -109,7 +113,15 @@ export const GET = withUser(async (_req: Request, { session }: AuthenticatedCont
     // 协议与遥测设置由专用接口读写，不随通用设置返回，避免保存时用旧值覆盖
     const { eula, telemetry, ...config } = getAppConfig();
     if (session.user.role !== 'admin') {
-        return NextResponse.json({ aiProvider: config.aiProvider, timeouts: config.timeouts, timeZone: config.timeZone, questionNumbering: config.questionNumbering, collapseAnswersForStudents: config.collapseAnswersForStudents !== false, markedQuestionOnly: config.markedQuestionOnly === true });
+        return NextResponse.json({
+            aiProvider: config.aiProvider,
+            timeouts: config.timeouts,
+            timeZone: config.timeZone,
+            questionNumbering: config.questionNumbering,
+            collapseAnswersForStudents: config.collapseAnswersForStudents !== false,
+            studentFocusMode: config.studentFocusMode === true,
+            markedQuestionOnly: config.markedQuestionOnly === true,
+        });
     }
     return NextResponse.json(config);
 });
@@ -144,6 +156,9 @@ async function handlePost(req: Request) {
         }
         if (body.figureReview !== undefined && typeof body.figureReview !== 'boolean') {
             return badRequest('INVALID_FIGURE_REVIEW');
+        }
+        if (body.studentFocusMode !== undefined && typeof body.studentFocusMode !== 'boolean') {
+            return badRequest('Invalid studentFocusMode');
         }
         if (body.collapseAnswersForStudents !== undefined && typeof body.collapseAnswersForStudents !== 'boolean') {
             return badRequest('INVALID_COLLAPSE_ANSWERS_FOR_STUDENTS');
