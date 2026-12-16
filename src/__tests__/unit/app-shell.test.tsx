@@ -355,14 +355,14 @@ describe("AppShell 顶栏与设置退出入口", () => {
     });
 
     it.each([
-        { role: "admin", delegation: false, hideOwn: false, enabled: undefined, viewingStudent: false, advanced: false, expected: ["/", "/banks"], firstLabel: "首页", logoHref: "/" },
+        { role: "admin", delegation: false, hideOwn: false, enabled: undefined, viewingStudent: false, advanced: false, expected: ["/", "/dictation", "/banks"], firstLabel: "首页", logoHref: "/" },
         { role: "admin", delegation: false, hideOwn: false, enabled: true, viewingStudent: false, advanced: false, expected: ["/", "/notebooks", "/stats", "/dictation", "/banks"], firstLabel: "录入", logoHref: "/" },
-        { role: "admin", delegation: false, hideOwn: false, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/banks"], firstLabel: "首页", logoHref: "/" },
+        { role: "admin", delegation: false, hideOwn: false, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/dictation", "/banks"], firstLabel: "首页", logoHref: "/" },
         { role: "admin", delegation: false, hideOwn: false, enabled: false, viewingStudent: true, advanced: false, expected: ["/", "/notebooks", "/stats", "/dictation", "/banks"], firstLabel: "录入", logoHref: "/" },
         { role: "user", delegation: false, hideOwn: false, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/notebooks", "/stats", "/dictation"], firstLabel: "录入", logoHref: "/" },
         { role: "user", delegation: false, hideOwn: false, enabled: false, viewingStudent: false, advanced: true, expected: ["/", "/notebooks", "/stats", "/dictation"], firstLabel: "录入", logoHref: "/" },
         { role: "user", delegation: true, hideOwn: false, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/notebooks", "/stats", "/dictation", "/banks"], firstLabel: "录入", logoHref: "/" },
-        { role: "user", delegation: true, hideOwn: true, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/banks"], firstLabel: "首页", logoHref: "/" },
+        { role: "user", delegation: true, hideOwn: true, enabled: false, viewingStudent: false, advanced: false, expected: ["/", "/dictation", "/banks"], firstLabel: "首页", logoHref: "/" },
         { role: "user", delegation: true, hideOwn: true, enabled: false, viewingStudent: true, advanced: false, expected: ["/", "/notebooks", "/stats", "/dictation", "/banks"], firstLabel: "录入", logoHref: "/" },
     ] as const)("按当前身份显示桌面顶部与手机底部导航（$role / parent=$delegation / hideOwn=$hideOwn / $enabled / $viewingStudent / $advanced）", async ({ role, delegation, hideOwn, enabled, viewingStudent, advanced, expected, firstLabel, logoHref }) => {
         mocks.sessionRole = role;

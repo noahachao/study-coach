@@ -73,16 +73,17 @@ describe("app-navigation", () => {
     it("默写路径高亮默写导航，且不影响错题本匹配", () => {
         expect(findActiveNavKey("/dictation")).toBe("dictation");
         expect(findActiveNavKey("/dictation/add")).toBe("dictation");
-        expect(COMPACT_NAV_ITEMS.some((item) => item.key === "dictation")).toBe(false);
+        expect(COMPACT_NAV_ITEMS.find((item) => item.key === "dictation")?.href).toBe("/dictation");
     });
 
-    it("关闭本人错题时的精简导航包含首页与真题库", () => {
-        expect(COMPACT_NAV_ITEMS.map((item) => item.key)).toEqual(["overview", "banks"]);
-        expect(COMPACT_NAV_ITEMS.map((item) => item.href)).toEqual(["/", "/banks"]);
+    it("关闭本人错题时的精简导航包含首页、默写与真题库", () => {
+        expect(COMPACT_NAV_ITEMS.map((item) => item.key)).toEqual(["overview", "dictation", "banks"]);
+        expect(COMPACT_NAV_ITEMS.map((item) => item.href)).toEqual(["/", "/dictation", "/banks"]);
         expect(translations.zh.nav.overview).toBe("首页");
         expect(translations.en.nav.overview).toBe("Home");
         expect(COMPACT_NAV_ITEMS[0].match("/")).toBe(true);
         expect(COMPACT_NAV_ITEMS[0].match("/banks")).toBe(false);
+        expect(COMPACT_NAV_ITEMS[0].match("/dictation")).toBe(false);
     });
 
     it("APP_BRAND 默认图标路径", () => {

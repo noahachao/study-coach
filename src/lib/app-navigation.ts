@@ -39,10 +39,10 @@ export const NAV_ITEMS: NavItem[] = [
     { key: "banks", href: "/banks", icon: LibraryBig, match: (p) => p.startsWith("/banks") },
 ];
 
-/** 关闭本人错题录入与管理时的精简导航（首页 + 真题库），避免仅剩真题库而无法返回首页 */
+/** 关闭本人错题录入与管理时的精简导航（首页 + 默写 + 真题库），避免仅剩真题库而无法返回首页 */
 export const COMPACT_NAV_ITEMS: NavItem[] = [
     { key: "overview", href: "/", icon: Home, match: (p) => p === "/" },
-    ...NAV_ITEMS.filter((item) => item.key === "banks"),
+    ...NAV_ITEMS.filter((item) => item.key === "dictation" || item.key === "banks"),
 ];
 
 /** 手机底部标签栏：与上游一致固定为 4 项（保留参数签名兼容旧调用方） */
