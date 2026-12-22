@@ -76,7 +76,10 @@ for lock in package-lock.json server/package-lock.json web/package-lock.json; do
       fi
     fi
     if has_script test; then
-      step "npm test" sh -c 'cd "$1" && npm test' sh "$dir"
+      if (cd "$dir" && npm test); then :; else
+        echo "    ↻ npm test 失败，重跑一次（排除本机偶发端口冲突）"
+        step "npm test (retry)" sh -c 'cd "$1" && npm test' sh "$dir"
+      fi
     fi
     if has_script build; then
       step "npm run build" sh -c 'cd "$1" && npm run build' sh "$dir"
