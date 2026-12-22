@@ -1,7 +1,7 @@
 ARG NODE_IMAGE=node:24-alpine
 FROM ${NODE_IMAGE} AS base
 
-RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories
+RUN sed -i -e 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' -e 's#https://cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn/alpine#g' /etc/apk/repositories
 
 # Install dependencies only when needed
 FROM base AS deps
