@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient } from "@/lib/api-client";
+import { buildExamDetailHref } from "@/lib/exam/exam-navigation";
 import {
     EXAM_FORM_PREFERENCES_STORAGE_KEY,
     parseExamFormPreferences,
@@ -65,7 +66,7 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
     }>({ key: null, items: [], unsetCount: 0 });
     // 出题方式、范围、题数、难度、抽题规则记住上次的选择
     const [preferences, savePreferences] = useStoredValue(EXAM_FORM_PREFERENCES_STORAGE_KEY, parseExamFormPreferences, serializeExamFormPreferences);
-    const { source, scope, pickRule, count, difficulty, mode, lastResult, balanceByTag } = preferences;
+    const { source, scope, pickRule, count, difficulty, mode, lastResult, practiceDifficulty, practiceStatus, balanceByTag } = preferences;
     const updatePreferences = (patch: Partial<ExamFormPreferences>) => savePreferences({ ...preferences, ...patch });
     const [title, setTitle] = useState("");
     const [questionIdsText, setQuestionIdsText] = useState("");
@@ -134,7 +135,7 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
     const bankGradesParam = source === "question-bank" && bankGrades.length > 0 ? bankGrades.join(",") : "";
 
     const sourceRequestKey = useMemo(
-        () => (subjectIds.length > 0 ? `${source}:${[...subjectIds].sort().join(",")}:${bankGradesParam}` : null),
+        () => (subjectIds.length > 0 && source !== "practice-questions" ? `${source}:${[...subjectIds].sort().join(",")}:${bankGradesParam}` : null),
         [source, subjectIds, bankGradesParam],
     );
     const itemSourcesLoading = sourceRequestKey !== null && sourceData.key !== sourceRequestKey;
@@ -209,14 +210,21 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
     };
 
     const { types: customTypes } = useQuestionTypes();
+    const selectedSubjects = useMemo(
+        () => notebooks
+            .filter((notebook) => subjectIds.includes(notebook.id))
+            .map((notebook) => notebook.subjectKey ?? notebook.name),
+        [notebooks, subjectIds],
+    );
     const typeOptions = useMemo<QuestionTypeOption[]>(
         () => buildQuestionTypeOptions(
             customTypes,
             language,
             QUESTION_TYPES,
             language === "zh" ? QUESTION_TYPE_NAMES_ZH : QUESTION_TYPE_NAMES_EN,
+            { subjects: selectedSubjects, selected: questionTypes },
         ),
-        [customTypes, language],
+        [customTypes, language, selectedSubjects, questionTypes],
     );
 
     const toggleQuestionType = (type: string) => {
@@ -248,10 +256,13 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
                 scope,
                 pickRule,
                 count,
-                lastResult,
+                lastResult: source === "practice-questions" ? "any" : lastResult,
+                practiceStatus: source === "practice-questions" ? practiceStatus : undefined,
                 balanceByTag,
-                difficulty: mode === "original" ? undefined : difficulty,
-                mode,
+                difficulty: source === "practice-questions"
+                    ? (practiceDifficulty || undefined)
+                    : (mode === "original" ? undefined : difficulty),
+                mode: source === "practice-questions" ? "original" : mode,
                 title: title.trim() || undefined,
                 language,
                 parallel: parallel || undefined,
@@ -267,12 +278,16 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
                 setNotice(t.exam.parallelQuotaExceeded);
             }
             onClose?.();
-            router.push(`/exams/${paper.id}`);
+            router.push(buildExamDetailHref(paper.id, fixedSubjectId ? `/notebooks/${fixedSubjectId}/exams` : null));
         } catch (err) {
             const apiError = err as { data?: { message?: string } }; // apiClient 抛出的错误对象可能带 data.message
             const message = apiError?.data?.message;
             setError(message === "NO_SOURCE_ITEMS"
-                ? (source === "question-bank" ? t.exam.noBankSource : t.exam.noSource)
+                ? (source === "question-bank"
+                    ? t.exam.noBankSource
+                    : source === "practice-questions"
+                        ? t.exam.noPracticeSource
+                        : t.exam.noSource)
                 : t.common.messages?.saveFailed || "Failed");
             setSubmitting(false);
         }
@@ -303,6 +318,8 @@ export function useExamCreateForm({ onClose, fixedSubjectId, fixedSubjectStage }
         difficulty,
         mode,
         lastResult,
+        practiceDifficulty,
+        practiceStatus,
         balanceByTag,
         updatePreferences,
         toggleNotebook,

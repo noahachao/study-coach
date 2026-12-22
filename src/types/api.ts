@@ -144,7 +144,7 @@ export interface ErrorItem {
     masteryStatus?: MasteryStatus;
     masteryProbability?: number | null;
     masteryReason?: string | null;
-    masterySource?: 'ai' | 'rule' | string | null;
+    masterySource?: 'ai' | 'rule' | 'manual' | string | null;
     masteryEvaluatedAt?: string | null;
     gradeSemester?: string | null;
     paperLevel?: string | null;
@@ -168,13 +168,13 @@ export interface ErrorItem {
 /** 列表卡片数据；不包含原图、解答和动画等详情字段。 */
 export type ErrorItemSummary = Pick<ErrorItem,
     'id' | 'shortId' | 'seqNo' | 'questionText' | 'mistakeStatus' | 'knowledgePoints' |
-    'difficultyStars' | 'masteryStatus' | 'masteryProbability' | 'createdAt' | 'updatedAt' |
+    'difficultyStars' | 'masteryStatus' | 'masteryProbability' | 'masterySource' | 'createdAt' | 'updatedAt' |
     'hasFigure' | 'questionType'
 > & { tags?: Pick<Tag, 'name'>[] };
 
 /** 打印所需内容，独立于完整详情与列表卡片的数据类型。 */
 export type PrintableErrorItem = ErrorItemSummary & Pick<ErrorItem,
-    'originalImageUrl' | 'answerText' | 'analysis' | 'analysisFigureSvg' | 'figureSvg' | 'figureImage' | 'figureUploadImage' | 'figureSource' | 'figureScale' | 'figureAlign' | 'answerSpacePx' | 'gradeSemester' | 'paperLevel' | 'hasFigure'
+    'subjectId' | 'originalImageUrl' | 'answerText' | 'analysis' | 'analysisFigureSvg' | 'figureSvg' | 'figureImage' | 'figureUploadImage' | 'figureSource' | 'figureScale' | 'figureAlign' | 'answerSpacePx' | 'gradeSemester' | 'paperLevel' | 'hasFigure'
 > & { subject?: Pick<Notebook, 'name'> | null };
 
 // For creation/updates
@@ -535,6 +535,7 @@ export interface PracticeQuestionSummary {
         seqNo: number | null;
         questionText: string | null;
         subject: { id: string; name: string } | null;
+        tags?: { name: string }[];
     } | null;
     attemptCount: number;
     lastAttempt: { id: string; result: string | null; isCorrect: boolean | null; createdAt: string } | null;
@@ -720,6 +721,8 @@ export interface ExamPaperDetail {
     requestedCount: number;
     /** 是否按题型分大题显示与打印 */
     groupByType: boolean;
+    /** 来源错题本 ID 列表（JSON 数组） */
+    subjectIds?: string;
     resultsRecordedAt: string | null;
     createdAt: string;
     questions: ExamQuestionDetail[];

@@ -174,6 +174,7 @@ describe('模型思考能力', () => {
             source: 'model',
         });
         expect(resolveThinkingCapability('minimax', 'MiniMax-M3.1-Flash')).toEqual({ supported: true, levels: ['low', 'medium', 'high'], source: 'model' });
+        expect(resolveThinkingCapability('minimax-code', 'DeepSeek-Flash')).toEqual({ supported: true, levels: ['none', 'low', 'high', 'max'], source: 'model' });
         expect(resolveThinkingCapability('stepfun', 'step-5')).toEqual({
             supported: true,
             levels: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -333,6 +334,18 @@ describe('OpenAI 兼容渠道思考等级适配', () => {
         });
         expect(openAICompatibleThinkingParams('https://api.x.ai/v1', 'grok-4.7', 'xhigh')).toEqual({
             reasoning_effort: 'xhigh',
+        });
+        expect(openAICompatibleThinkingParams('https://api.hunyuan.cloud.tencent.com/v1', 'hy4', 'none')).toEqual({
+            reasoning_effort: 'no_think',
+        });
+        expect(openAICompatibleThinkingParams('https://evil.example/xiaomimimo.com/v1', 'mimo-v2.6-pro', 'high')).toEqual({
+            reasoning_effort: 'high',
+        });
+        expect(openAICompatibleThinkingParams('https://fakexiaomimimo.com/v1', 'mimo-v2.6-pro', 'high')).toEqual({
+            reasoning_effort: 'high',
+        });
+        expect(openAICompatibleThinkingParams('https://evil.example/tencentmaas.com/v1', 'hy4', 'none')).toEqual({
+            reasoning_effort: 'none',
         });
     });
 });

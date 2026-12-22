@@ -26,6 +26,7 @@ export interface ErrorItemDetail {
     knowledgePoints: string; // 保留兼容旧数据
     tags: KnowledgeTag[]; // 新的标签关联
     masteryLevel: number;
+    masterySource?: 'ai' | 'rule' | 'manual' | string | null;
     originalImageUrl: string;
     figureUploadImage?: string | null;
     referenceImageUrl?: string | null;
@@ -36,6 +37,7 @@ export interface ErrorItemDetail {
     subject?: {
         id: string;
         name: string;
+        subjectKey?: string | null;
     } | null;
     gradeSemester?: string | null;
     paperLevel?: string | null;

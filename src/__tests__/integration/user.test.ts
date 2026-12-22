@@ -3,6 +3,7 @@
  * 测试用户信息获取和更新接口
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { masteryStatusWhere } from '@/lib/mastery-status';
 
 // Use vi.hoisted to ensure mocks are initialized before module imports
 const mocks = vi.hoisted(() => ({
@@ -311,7 +312,7 @@ describe('/api/user', () => {
             expect(mocks.mockPrismaUser.update.mock.calls[0][0].data).toEqual({ masteryThreshold: 80 });
             const syncCalls = mocks.mockPrismaErrorItem.updateMany.mock.calls as unknown as [{ where: unknown; data: unknown }][];
             expect(syncCalls.map(([args]) => args)).toEqual(expect.arrayContaining([
-                expect.objectContaining({ where: { AND: expect.arrayContaining([{ userId: 'user-1', masteryLevel: { not: 2 } }, expect.objectContaining({ masteryProbability: { gte: 0.8 } })]) }, data: { masteryLevel: 2 } }),
+                expect.objectContaining({ where: { AND: expect.arrayContaining([{ userId: 'user-1', masteryLevel: { not: 2 } }, masteryStatusWhere('mastered', 80)]) }, data: { masteryLevel: 2 } }),
                 expect.objectContaining({ data: { masteryLevel: 1 } }),
             ]));
         });
@@ -829,6 +830,44 @@ describe('/api/user', () => {
             expect(response.status).toBe(200);
             const updateCall = mocks.mockPrismaUser.update.mock.calls[0][0];
             expect(updateCall.data.password).toBe('hashed_newUserPassword123');
+        });
+
+        it('用户修改密码成功后应该解除该账号的登录失败锁定', async () => {
+            const { loginAccountLimiter } = await import('@/lib/rate-limit');
+            const email = 'user@example.com';
+            loginAccountLimiter.reset(email);
+            for (let i = 0; i < 5; i += 1) {
+                loginAccountLimiter.hit(email);
+            }
+            expect(loginAccountLimiter.retryAfter(email)).toBeGreaterThan(0);
+
+            const { getServerSession } = await import('next-auth');
+            vi.mocked(getServerSession).mockResolvedValue({
+                user: {
+                    email,
+                    name: 'Normal User',
+                    role: 'user',
+                },
+                expires: '2025-12-31',
+            });
+
+            mocks.mockPrismaUser.update.mockResolvedValue({
+                name: 'Normal User',
+                email,
+                educationStage: 'junior_high',
+                enrollmentYear: 2024,
+            });
+
+            const request = new Request('http://localhost/api/user', {
+                method: 'PATCH',
+                body: JSON.stringify({ password: 'newUserPassword456', currentPassword: 'secret1' }),
+                headers: { 'Content-Type': 'application/json' },
+            });
+
+            const response = await PATCH(request);
+
+            expect(response.status).toBe(200);
+            expect(loginAccountLimiter.retryAfter(email)).toBe(0);
         });
     });
 

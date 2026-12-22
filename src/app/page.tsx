@@ -65,9 +65,9 @@ function HomeContent() {
     const initialNotebookId = searchParams.get("notebook");
     const [notebooks, setNotebooks] = useState<Notebook[]>([]);
     const [dueCount, setDueCount] = useState<number | null>(null);
-    // 记住上次的录入方式；手机端固定仅保留拍照录入
+    // 记住上次的录入方式；手机端与电脑端展示相同的录入入口（首次默认拍照）
     const [inputMode, setInputMode] = useStoredChoice<HomeInputMode>(INPUT_MODE_STORAGE_KEY, HOME_INPUT_MODES, "image");
-    const activeInputMode: HomeInputMode = isMobile ? "image" : inputMode;
+    const activeInputMode: HomeInputMode = inputMode;
     // 拍照录入的错题来源，随任务保存
     const [photoSource, setPhotoSource] = useState("");
     // 拍照与文字录入的目标错题本；空值表示按学科自动归档，URL 带 notebook 时预选
@@ -142,9 +142,7 @@ function HomeContent() {
                         )}
 
                         <div className="space-y-4">
-                            {!isMobile && (
-                                <SegmentedControl options={inputModes} value={inputMode} onChange={setInputMode} />
-                            )}
+                            <SegmentedControl options={inputModes} value={inputMode} onChange={setInputMode} />
 
                             {flow.showPendingTaskCard && flow.pendingTask && (
                                 <PendingImportTask task={flow.pendingTask} onRefresh={flow.refreshPendingTask} onDismiss={flow.dismissPendingTask} />
@@ -155,6 +153,7 @@ function HomeContent() {
                             )}
 
                             {isMobile ? (
+                                (activeInputMode === "image" || activeInputMode === "text") && (
                                 <div className="flex flex-col items-center gap-3" data-testid="mobile-archive-options">
                                     <Button
                                         type="button"
@@ -177,20 +176,23 @@ function HomeContent() {
                                                     className="w-full"
                                                 />
                                             </div>
-                                            <div className="space-y-1.5">
-                                                <Label htmlFor="mobile-photo-source">{t.upload.sourceLabel || "Question source"}</Label>
-                                                <Input
-                                                    id="mobile-photo-source"
-                                                    value={photoSource}
-                                                    onChange={(event) => setPhotoSource(event.target.value)}
-                                                    placeholder={t.upload.sourcePlaceholder || "e.g. Midterm exam (optional)"}
-                                                    maxLength={200}
-                                                    disabled={flow.isBusy}
-                                                />
-                                            </div>
+                                            {activeInputMode === "image" && (
+                                                <div className="space-y-1.5">
+                                                    <Label htmlFor="mobile-photo-source">{t.upload.sourceLabel || "Question source"}</Label>
+                                                    <Input
+                                                        id="mobile-photo-source"
+                                                        value={photoSource}
+                                                        onChange={(event) => setPhotoSource(event.target.value)}
+                                                        placeholder={t.upload.sourcePlaceholder || "e.g. Midterm exam (optional)"}
+                                                        maxLength={200}
+                                                        disabled={flow.isBusy}
+                                                    />
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
+                                )
                             ) : (activeInputMode === "image" || activeInputMode === "text") && (
                                 <div className="space-y-2" data-testid="home-target-notebook">
                                     <Label>{t.notebooks?.selector?.targetLabel || "Target notebook"}</Label>
