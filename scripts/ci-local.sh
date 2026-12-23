@@ -3,7 +3,7 @@
 # 由 .githooks/pre-push 调用；也可手动 `sh scripts/ci-local.sh`。
 # 工具缺失时跳过对应步骤并打印提示（不假装通过）；CI_SKIP_LOCAL=1 时整体跳过。
 set -u
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 if [ "${CI_SKIP_LOCAL:-0}" = "1" ]; then
   echo "ci-local: 已按 CI_SKIP_LOCAL=1 跳过"
@@ -22,7 +22,9 @@ step() {
   fi
 }
 has() { command -v "$1" >/dev/null 2>&1 || [ -x "$HOME/go/bin/$1" ]; }
-run_tool() { if command -v "$1" >/dev/null 2>&1; then "$@"; else "$HOME/go/bin/$@"; fi; }
+run_tool() {
+  if command -v "$1" >/dev/null 2>&1; then "$@"; else "$HOME/go/bin/$1" "$@"; fi
+}
 
 # ---- workflow 静态检查（所有库相同）----
 if ls .github/workflows/*.yml >/dev/null 2>&1; then
@@ -111,6 +113,7 @@ if [ -f pyproject.toml ] || [ -f requirements.txt ]; then
 fi
 
 # ---- Go ----
+# shellcheck disable=SC2044  # go.mod 路径不含空白；仓库受控
 for mod in $(find . -name go.mod -not -path '*/node_modules/*' -not -path './.git/*' 2>/dev/null); do
   d=$(dirname "$mod")
   step "go vet ($d)" sh -c "cd '$d' && go vet ./..."
